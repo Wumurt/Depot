@@ -1,0 +1,23 @@
+<resources>
+    <string name="app_name">Depot</string>
+    <color name="sheet">#F6F7F1</color>
+    <style name="Theme.Depot" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:colorAccent">#246752</item>
+        <item name="android:windowBackground">@color/sheet</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+    <style name="Theme.Depot.VioletDialog" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#D0AFFF</item>
+        <item name="android:colorBackgroundFloating">#21182D</item>
+        <item name="android:datePickerStyle">@style/Widget.Depot.VioletDatePicker</item>
+    </style>
+    <style name="Widget.Depot.VioletDatePicker" parent="android:style/Widget.Material.DatePicker">
+        <item name="android:headerBackground">#4B2B71</item>
+    </style>
+</resources>

@@ -1,0 +1,16 @@
+.gradle/
+.kotlin/
+.gradle-local/
+.depot-git/
+**/build/
+local.properties
+*.iml
+.idea/
+*.apk
+*.aab
+*.jks
+*.keystore
+*.p12
+*.pfx
+.env
+.env.*

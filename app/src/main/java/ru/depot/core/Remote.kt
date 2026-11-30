@@ -1,0 +1,320 @@
+package ru.depot.core
+
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URL
+import java.net.URLEncoder
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
+import java.util.Base64
+import java.util.Locale
+
+data class Reply(val code: Int, val body: ByteArray, val etag: String? = null)
+
+fun interface Http {
+    fun exchange(request: Request): Reply
+}
+
+data class Request(
+    val url: String,
+    val method: String = "GET",
+    val headers: Map<String, String> = emptyMap(),
+    val body: ByteArray? = null,
+)
+
+class HttpsClient(private val open: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection }) : Http {
+    override fun exchange(request: Request): Reply {
+        val connection = open(httpsUri(request.url).toURL())
+        try {
+            connection.connectTimeout = 8000
+            connection.readTimeout = 8000
+            connection.instanceFollowRedirects = false
+            connection.requestMethod = request.method
+            connection.setRequestProperty("User-Agent", "Depot-Android/1.0")
+            request.headers.forEach(connection::setRequestProperty)
+            request.body?.let { bytes ->
+                require(bytes.size <= Codec.maxFileSize + 256)
+                connection.doOutput = true
+                connection.setFixedLengthStreamingMode(bytes.size)
+                connection.outputStream.use { it.write(bytes) }
+            }
+            val code = connection.responseCode
+            val body = if (code in 200..299 && request.method in setOf("GET", "POST")) {
+                connection.inputStream.use { it.readLimited() }
+            } else ByteArray(0)
+            return Reply(code, body, connection.getHeaderField("ETag"))
+        } finally {
+            connection.disconnect()
+        }
+    }
+}
+
+fun InputStream.readLimited(limit: Int = Codec.maxFileSize + 256): ByteArray {
+    val output = ByteArrayOutputStream()
+    val chunk = ByteArray(8192)
+    while (true) {
+        val size = read(chunk)
+        if (size == -1) break
+        if (output.size() + size > limit) throw IOException("Файл превышает допустимый размер")
+        output.write(chunk, 0, size)
+    }
+    return output.toByteArray()
+}
+
+private fun httpsUri(url: String): URI = try {
+    URI(url).also {
+        require(it.scheme.equals("https", true) && it.host != null && it.userInfo == null && it.fragment == null)
+    }
+} catch (_: Exception) {
+    throw IllegalArgumentException("Укажите действительный HTTPS-адрес без логина в ссылке")
+}
+
+data class CloudConfig(val folder: String, val username: String, val password: String, val passphrase: String) {
+    val file: String
+        get() {
+            val uri = httpsUri(folder)
+            require(uri.rawQuery == null) { "Укажите адрес папки WebDAV без параметров" }
+            return folder.trimEnd('/') + "/depot-v1.encrypted"
+        }
+
+    init {
+        require(username.isNotBlank() && ":" !in username && password.isNotBlank()) {
+            "Введите логин и пароль приложения WebDAV"
+        }
+        require(passphrase.length >= 12) { "Фраза шифрования должна содержать минимум 12 символов" }
+        file
+    }
+}
+
+class WebDavRemote(private val http: Http, private val config: CloudConfig) : CloudRemote {
+    private val authorization = "Basic " + Base64.getEncoder()
+        .encodeToString("${config.username}:${config.password}".encodeToByteArray())
+
+    override fun read(): CloudDocument? {
+        val reply = http.exchange(Request(config.file, headers = mapOf("Authorization" to authorization)))
+        return when (reply.code) {
+            404 -> null
+            200 -> {
+                val tag = reply.etag?.trim()?.takeIf { it.length >= 2 && it.first() == '"' && it.last() == '"' }
+                    ?: throw IOException("Сервер WebDAV не вернул сильный ETag")
+                CloudDocument(reply.body, tag)
+            }
+            else -> throw cloudError(reply.code)
+        }
+    }
+
+    override fun write(bytes: ByteArray, previousTag: String?): Boolean {
+        val condition = if (previousTag == null) "If-None-Match" to "*" else "If-Match" to previousTag
+        val headers = mapOf("Authorization" to authorization, "Content-Type" to "application/octet-stream", condition)
+        val reply = http.exchange(Request(config.file, "PUT", headers, bytes))
+        return when (reply.code) {
+            200, 201, 204 -> true
+            412 -> false
+            else -> throw cloudError(reply.code)
+        }
+    }
+
+    private fun cloudError(code: Int) = IOException(when (code) {
+        401, 403 -> "Сервер WebDAV отклонил вход"
+        404, 409 -> "Сервер WebDAV не нашёл папку. Проверьте адрес."
+        else -> "Сервер WebDAV ответил HTTP $code"
+    })
+}
+
+class QuoteSources(private val http: Http) {
+    private val moex = "https://iss.moex.com/iss"
+    private val twelve = "https://api.twelvedata.com"
+
+    fun rates() = MarketParsers.rates(get("https://www.cbr.ru/scripts/XML_daily.asp"))
+
+    fun rates(day: LocalDate): Rates {
+        val date = day.format(DateTimeFormatter.ofPattern("dd/MM/uuuu", Locale.ROOT)).encoded()
+        val rates = MarketParsers.rates(get("https://www.cbr.ru/scripts/XML_daily.asp?date_req=$date"))
+        require(rates.isEffectiveOn(day)) { "Банк России вернул курсы за другую дату" }
+        return rates
+    }
+
+    fun moexLookup(query: String): List<Listing> {
+        val text = query.trim()
+        val payload = get("$moex/securities.json?q=${text.encoded()}&iss.meta=off&iss.only=securities").decodeToString()
+        val hits = MarketParsers.moexSearch(payload, text)
+        val exact = hits.filter { it.symbol.equals(text, true) }
+        var failed: IOException? = null
+        val listings = exact.ifEmpty { hits }.take(6).mapNotNull { hit ->
+            try {
+                val body = get("$moex/securities/${hit.symbol.encoded()}.json?iss.meta=off&iss.only=boards")
+                MarketParsers.moexListing(body.decodeToString(), hit)
+            } catch (error: IOException) {
+                failed = error
+                null
+            }
+        }
+        if (listings.isEmpty()) failed?.let { throw it }
+        return listings
+    }
+
+    fun moexEquivalent(listing: Listing): Listing? {
+        if (!listing.canLookUpMoex) return null
+        return moexLookup(listing.isin.ifBlank { listing.symbol }).singleOrNull(listing::canResolveToMoex)
+    }
+
+    fun resolveMoexQuote(listing: Listing): Pair<Listing, Quote>? {
+        val direct = moexEquivalent(listing) ?: return null
+        if (listing.feed == Feed.MOEX && listing.moexPath() == direct.moexPath()) return null
+        val price = quote(direct, "") ?: return null
+        return direct to price
+    }
+
+    fun globalLookup(query: String, key: String): List<Listing> {
+        if (key.isBlank()) return emptyList()
+        val normalized = query.trim().uppercase(Locale.ROOT)
+        val isin = normalized.takeIf(::validIsin).orEmpty()
+        return twelveLookup(isin.ifEmpty { query }, key, isin).take(12)
+    }
+
+    fun stockSplits(listing: Listing, from: LocalDate, through: LocalDate, key: String): List<SplitTerms> {
+        if (from > through) return emptyList()
+        require(listing.category != Category.BOND) { "Сплиты доступны для акций и фондов" }
+        val direct = if (listing.feed == Feed.MOEX) listing else if (listing.canLookUpMoex) moexEquivalent(listing) else null
+        if (direct != null) {
+            val security = get("$moex/${direct.moexPath()}?iss.meta=off&iss.only=securities").decodeToString()
+            if (!MarketParsers.matchesMoexSecurity(security, direct)) throw IOException("Мосбиржа не подтвердила бумагу")
+            return moexSplitTerms(direct, from, through)
+        }
+        if (listing.feed != Feed.TWELVE || listing.isMoexAlias || listing.board.isBlank()) {
+            throw IOException("Источник сплитов для этой бумаги недоступен")
+        }
+        if (key.isBlank()) throw IOException("Для поиска сплитов укажите ключ Twelve Data")
+        val url = "$twelve/splits?symbol=${listing.symbol.encoded()}&mic_code=${listing.board.encoded()}&start_date=$from&end_date=$through"
+        return MarketParsers.twelveSplits(get(url, twelveHeaders(key)).decodeToString(), listing, from, through)
+    }
+
+    private fun moexSplitTerms(listing: Listing, from: LocalDate, through: LocalDate): List<SplitTerms> {
+        val response = get("$moex/statistics/engines/stock/splits/${listing.symbol.encoded()}.json?iss.meta=off&iss.only=splits")
+        return MarketParsers.moexSplits(response.decodeToString(), listing, from, through)
+    }
+
+    fun quote(listing: Listing, key: String): Quote? = when (listing.feed) {
+        Feed.MANUAL -> null
+        Feed.TWELVE -> if (key.isBlank()) null else {
+            val response = get("$twelve/quote?symbol=${listing.symbol.encoded()}&mic_code=${listing.board.encoded()}",
+                twelveHeaders(key))
+            MarketParsers.twelveQuote(response.decodeToString(), listing)
+        }
+        Feed.MOEX -> {
+            val url = "$moex/${listing.moexPath()}?iss.meta=off&iss.only=securities,marketdata"
+            MarketParsers.moexQuote(get(url).decodeToString(), listing)
+        }
+    }
+
+    fun historicalClose(listing: Listing, day: LocalDate, key: String): Quote? {
+        val start = day.minusDays(purchaseHistoryDays)
+        return when (listing.feed) {
+            Feed.MANUAL -> null
+            Feed.MOEX -> {
+                val url = "$moex/history/${listing.moexPath()}?from=$start&till=$day&iss.meta=off&iss.only=history"
+                MarketParsers.moexHistoricalClose(get(url).decodeToString(), listing, day)
+            }
+            Feed.TWELVE -> {
+                if (key.isBlank() || listing.category == Category.BOND) return null
+                val end = "${day}T23:59:59".encoded()
+                val url = "$twelve/time_series?symbol=${listing.symbol.encoded()}&mic_code=${listing.board.encoded()}" +
+                    "&interval=1day&start_date=$start&end_date=$end&outputsize=${purchaseHistoryDays + 1}&adjust=none"
+                MarketParsers.twelveHistoricalClose(get(url, twelveHeaders(key)).decodeToString(), listing, day)
+            }
+        }
+    }
+
+    fun monthlyCloses(
+        listing: Listing, first: YearMonth, last: YearMonth, apiKey: String, splitDates: Set<LocalDate> = emptySet(),
+    ): Map<YearMonth, Money> {
+        val lastClosed = minOf(last, YearMonth.now().minusMonths(1))
+        if (first > lastClosed || listing.board.isBlank()) return emptyMap()
+        return when (listing.feed) {
+            Feed.MANUAL -> emptyMap()
+            Feed.MOEX -> moexMonthlyCloses(listing, first, lastClosed, splitDates)
+            Feed.TWELVE -> {
+                if (listing.isMoexAlias) {
+                    val direct = moexEquivalent(listing)
+                    if (direct != null) return moexMonthlyCloses(direct, first, lastClosed, splitDates)
+                }
+                if (apiKey.isBlank() || listing.category == Category.BOND) return emptyMap()
+                val end = "${lastClosed.atEndOfMonth()}T23:59:59".encoded()
+                val count = ChronoUnit.MONTHS.between(first, lastClosed) + 1
+                val url = "$twelve/time_series?symbol=${listing.symbol.encoded()}&mic_code=${listing.board.encoded()}" +
+                    "&interval=1month&start_date=${first.atDay(1)}&end_date=$end&outputsize=$count&adjust=none"
+                val response = get(url, twelveHeaders(apiKey)).decodeToString()
+                MarketParsers.twelveMonthlyCloses(response, listing, first, lastClosed)
+            }
+        }
+    }
+
+    private fun moexMonthlyCloses(
+        listing: Listing, first: YearMonth, last: YearMonth, splitDates: Set<LocalDate>,
+    ): Map<YearMonth, Money> = buildMap {
+        if (listing.category !in setOf(Category.STOCK, Category.FUND, Category.BOND)) return emptyMap()
+        val path = listing.moexPath()
+        val security = this@QuoteSources.get("$moex/$path?iss.meta=off&iss.only=securities").decodeToString()
+        if (!MarketParsers.matchesMoexSecurity(security, listing)) return emptyMap()
+        // The price basis depends on exchange events even if the user has not entered them yet.
+        val announced = if (listing.category == Category.BOND) emptyList() else try {
+            moexSplitTerms(listing, first.atDay(1), LocalDate.now())
+        } catch (_: IOException) {
+            null
+        }
+        val knownSplits = splitDates + announced.orEmpty().map(SplitTerms::date)
+        // The trade archive preserves the actual prices when candles are retrospectively adjusted.
+        val rawThrough = if (listing.category == Category.BOND || announced == null) last
+            else knownSplits.maxOrNull()?.let { minOf(last, YearMonth.from(it)) }
+        var month = first
+        while (rawThrough != null && month <= rawThrough) {
+            val day = month.atEndOfMonth()
+            val lastSplit = knownSplits.filter { it <= day }.maxOrNull()
+            val close = try {
+                historicalClose(listing, day, "")
+            } catch (_: IOException) {
+                null
+            }
+            if (close != null && (lastSplit == null || close.day >= lastSplit)) put(month, close.money)
+            month = month.plusMonths(1)
+        }
+        if (month <= last) {
+            val url = "$moex/${path.removeSuffix(".json")}/candles.json?interval=31" +
+                "&from=${month.atDay(1)}&till=${last.atEndOfMonth()}&iss.meta=off&iss.only=candles"
+            val candles = try {
+                this@QuoteSources.get(url).decodeToString()
+            } catch (error: IOException) {
+                if (isEmpty()) throw error
+                null
+            }
+            if (candles != null) putAll(MarketParsers.moexMonthlyCloses(candles, listing, month, last))
+        }
+    }
+
+    private fun Listing.moexPath(): String {
+        val exchangeMarket = market.ifBlank { if (category == Category.BOND) "bonds" else "shares" }
+        return "engines/stock/markets/${exchangeMarket.encoded()}/boards/${board.encoded()}/securities/${symbol.encoded()}.json"
+    }
+
+    private fun twelveLookup(query: String, key: String, isin: String = ""): List<Listing> {
+        val response = get("$twelve/symbol_search?symbol=${query.encoded()}&outputsize=50", twelveHeaders(key))
+        return MarketParsers.twelveSearch(response.decodeToString(), isin)
+    }
+
+    private fun twelveHeaders(key: String) = mapOf("Authorization" to "apikey $key")
+
+    private fun get(url: String, headers: Map<String, String> = emptyMap()): ByteArray =
+        http.exchange(Request(url, headers = headers)).requireBody()
+
+    private fun Reply.requireBody(): ByteArray {
+        if (code !in 200..299) throw IOException("Источник данных ответил HTTP $code")
+        return body
+    }
+
+    private fun String.encoded() = URLEncoder.encode(this, "UTF-8").replace("+", "%20")
+}
