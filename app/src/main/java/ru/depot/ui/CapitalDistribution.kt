@@ -43,7 +43,7 @@ internal fun <K> DistributionCard(
     distribution: CapitalDistribution<K>,
     fx: Fx,
     label: (K) -> String,
-    color: (@Composable (K) -> Color)? = null,
+    color: (@Composable (K) -> Color?)? = null,
     previewSize: Int = 3,
 ) {
     var showChart by rememberSaveable { mutableStateOf(false) }

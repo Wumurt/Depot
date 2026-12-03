@@ -87,7 +87,18 @@ class DepotRepository(private val context: Context) {
         book.withImportedLots(lots)
     }
 
+    suspend fun savePropertyCategory(id: String, name: String) = changeBook { book, stamp ->
+        book.withPropertyCategory(id, name, stamp)
+    }
+
+    suspend fun removePropertyCategory(id: String) = changeBook { book, stamp ->
+        book.withoutPropertyCategory(id, stamp)
+    }
+
     suspend fun saveProperty(property: Property) = changeBook { book, stamp ->
+        require(property.customCategoryId == null || book.activePropertyCategories.any { it.id == property.customCategoryId }) {
+            "Категория уже удалена. Выберите другую категорию."
+        }
         book.copy(properties = book.properties.replace(property.copy(stamp = stamp, deleted = false)))
     }
 
@@ -108,9 +119,8 @@ class DepotRepository(private val context: Context) {
         assets.fold(book) { changed, asset -> changed.withAssetPlaced(asset, groupId, stamp) }
     }
 
-    suspend fun moveAsset(asset: AssetRef, groupId: String?, offset: Int) = changeBook { book, stamp ->
-        require(asset in book.assetRefs(groupId)) { "Актив уже переместили или удалили" }
-        book.withAssetMoved(asset, offset, stamp)
+    suspend fun moveGroupedAsset(groupId: String?, key: String, offset: Int) = changeBook { book, stamp ->
+        book.withGroupedAssetMoved(groupId, key, offset, stamp)
     }
 
     suspend fun moveAssetGroup(id: String, offset: Int) = changeBook { book, stamp ->
@@ -128,6 +138,10 @@ class DepotRepository(private val context: Context) {
 
     suspend fun removeLot(id: String) = changeBook { book, stamp ->
         book.withoutLot(id, stamp)
+    }
+
+    suspend fun moveProperty(id: String, offset: Int) = changeBook { book, stamp ->
+        book.withPropertyMoved(id, offset, stamp)
     }
 
     suspend fun removeProperty(id: String) = changeBook { book, stamp ->
@@ -154,6 +168,8 @@ class DepotRepository(private val context: Context) {
     }
 
     suspend fun currency(currency: Fx) = changeSettings { it.copy(currency = currency) }
+    suspend fun propertySort(sort: PropertySort) = changeSettings { it.copy(propertySort = sort) }
+    suspend fun orderControl(control: OrderControl) = changeSettings { it.copy(orderControl = control) }
     suspend fun theme(theme: ThemeMode) = changeSettings { it.copy(theme = theme) }
     suspend fun marketKey(key: String) = changeSettings { it.copy(marketKey = key.trim()) }
     suspend fun cloud(config: CloudConfig?) = changeSettings { it.copy(cloud = config, syncedAt = 0) }

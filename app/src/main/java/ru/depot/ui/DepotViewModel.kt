@@ -24,8 +24,8 @@ enum class Tab(val title: String, val icon: IconId) {
 }
 
 enum class Page {
-    TABS, ADD, PORTFOLIO, PORTFOLIO_FORM, PROPERTY_FORM, ACCOUNT_FORM, LOT_FORM, LOT_BATCH, LOT_IMPORT, BROKER_IMPORT,
-    SETTINGS, CLOUD, KEY, CURRENCY, ASSET_GROUPS, ASSET_GROUP, ASSET_GROUP_FORM, ASSET_GROUP_ADD,
+    TABS, ADD, PORTFOLIO, PORTFOLIO_FORM, PROPERTY_FORM, CRYPTO_FORM, ACCOUNT_FORM, LOT_FORM, LOT_BATCH, LOT_IMPORT, BROKER_IMPORT,
+    SETTINGS, CLOUD, KEY, CURRENCY, PROPERTY_CATEGORIES, PROPERTY_CATEGORY_FORM, ASSET_GROUPS, ASSET_GROUP, ASSET_GROUP_FORM, ASSET_GROUP_ADD,
     HOLDING, OPERATIONS, SALE_FORM, SPLITS, ANALYTICS, DEBT_DETAILS, QUOTE_ISSUES, PURCHASE_COSTS,
 }
 
@@ -279,6 +279,18 @@ class DepotViewModel(app: Application, private val savedState: SavedStateHandle)
         }
     }
 
+    fun propertyCategory(id: String?, name: String) = action("Категория сохранена", true) {
+        val from = route
+        repo.savePropertyCategory(id ?: ru.depot.data.newId(), name)
+        if (route === from) back()
+    }
+
+    fun deletePropertyCategory(id: String) = action("Категория удалена", true) {
+        val from = route
+        repo.removePropertyCategory(id)
+        if (route === from) back()
+    }
+
     fun property(item: Property) = action("Имущество сохранено", true) {
         repo.saveProperty(item)
         switch(Tab.PROPERTY)
@@ -314,8 +326,8 @@ class DepotViewModel(app: Application, private val savedState: SavedStateHandle)
         if (route === from && from.page == Page.ASSET_GROUP_ADD) back()
     }
 
-    fun moveAsset(asset: AssetRef, groupId: String?, offset: Int) = action(changedBook = true) {
-        repo.moveAsset(asset, groupId, offset)
+    fun moveGroupedAsset(groupId: String?, key: String, offset: Int) = action(changedBook = true) {
+        repo.moveGroupedAsset(groupId, key, offset)
     }
 
     fun moveAssetGroup(id: String, offset: Int) = action(changedBook = true) { repo.moveAssetGroup(id, offset) }
@@ -352,6 +364,9 @@ class DepotViewModel(app: Application, private val savedState: SavedStateHandle)
         if (value.isNotBlank()) viewModelScope.launch { quietly { repo.refresh(true) } }
     }
 
+    fun propertySort(sort: PropertySort) = action { repo.propertySort(sort) }
+    fun orderControl(control: OrderControl) = action { repo.orderControl(control) }
+    fun moveProperty(id: String, offset: Int) = action(changedBook = true) { repo.moveProperty(id, offset) }
     fun theme(value: ThemeMode) = action { repo.theme(value) }
 
     fun cloud(config: CloudConfig?) = action(if (config != null) "Настройки WebDAV сохранены" else "Облако отключено") {

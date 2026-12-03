@@ -38,6 +38,7 @@ import ru.depot.data.DepotData
 import ru.depot.data.SearchResult
 import ru.depot.data.newId
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
@@ -67,9 +68,17 @@ internal fun PortfolioForm(portfolio: Portfolio?, addLot: Boolean, model: DepotV
 }
 
 @Composable
-internal fun PropertyForm(item: Property?, defaultFx: Fx, model: DepotViewModel) {
+internal fun PropertyForm(item: Property?, book: Book, defaultFx: Fx, model: DepotViewModel) {
+    val customCategories = book.activePropertyCategories
     var name by rememberSaveable { mutableStateOf(item?.name.orEmpty()) }
-    var category by rememberSaveable { mutableStateOf(item?.category ?: Category.HOME) }
+    val categories = remember(customCategories) {
+        Category.entries.filter { it.isProperty && it != Category.CRYPTO }.associate { it.name to it.title } +
+            customCategories.associate { "custom:${it.id}" to book.propertyCategoryName(it) }
+    }
+    var selectedCategory by rememberSaveable {
+        mutableStateOf(item?.customCategoryId?.let { "custom:$it" } ?: item?.category?.name ?: Category.HOME.name)
+    }
+    val categoryKey = selectedCategory.takeIf(categories::containsKey) ?: Category.OTHER.name
     var fx by rememberSaveable { mutableStateOf(item?.value?.currency ?: defaultFx) }
     var value by rememberSaveable { mutableStateOf(item?.value?.amount.input()) }
     var date by rememberSaveable { mutableStateOf(item?.acquired?.toString().orEmpty()) }
@@ -81,7 +90,7 @@ internal fun PropertyForm(item: Property?, defaultFx: Fx, model: DepotViewModel)
     val recordId = rememberSaveable { item?.id ?: newId() }
     Panel(Modifier.fillMaxWidth()) {
         Field("Название", name, { name = it }, "Например, Квартира", limit = 100)
-        Choice("Категория", category, Category.entries.filter { it.isProperty }, Category::title) { category = it }
+        Choice("Категория", categoryKey, categories.keys.toList(), categories::getValue) { selectedCategory = it }
         MoneyField("Текущая стоимость", value, { value = it }, fx, "Валюта оценки") { currency ->
             if (debt.isBlank()) debtFx = currency
             fx = currency
@@ -95,8 +104,10 @@ internal fun PropertyForm(item: Property?, defaultFx: Fx, model: DepotViewModel)
         try {
             require(name.isNotBlank()) { "Введите название актива" }
             val cost = value.number("Текущая стоимость")
+            val customId = categoryKey.takeIf { it.startsWith("custom:") }?.removePrefix("custom:")
+            val category = if (customId == null) Category.valueOf(categoryKey) else Category.OTHER
             model.property(Property(recordId, name.trim(), category, Money(cost, fx), debt.debt(debtFx),
-                date.takeIf { it.isNotBlank() }?.let(LocalDate::parse), note.trim()))
+                date.takeIf { it.isNotBlank() }?.let(LocalDate::parse), note.trim(), customCategoryId = customId))
             error = ""
         } catch (failure: IllegalArgumentException) {
             error = failure.message ?: "Проверьте введённые суммы"
@@ -120,22 +131,31 @@ internal fun AccountForm(item: FinancialAccount?, defaultFx: Fx, model: DepotVie
     var balance by rememberSaveable { mutableStateOf(item?.balance?.amount.input()) }
     var rate by rememberSaveable { mutableStateOf(item?.annualRate.input()) }
     var maturity by rememberSaveable { mutableStateOf(item?.maturity?.toString().orEmpty()) }
+    var opened by rememberSaveable { mutableStateOf(item?.opened?.toString().orEmpty()) }
+    var principal by rememberSaveable { mutableStateOf(item?.openingPrincipal.input()) }
+    var manualInterest by rememberSaveable { mutableStateOf(item?.termInterestOverride?.input()) }
     var capitalization by rememberSaveable { mutableStateOf(item?.capitalization ?: Capitalization.NONE) }
     var error by rememberSaveable { mutableStateOf("") }
     var confirm by rememberSaveable { mutableStateOf(false) }
     val balanceLabel = if (type.isDebt) "Остаток долга" else "Текущий остаток"
-    fun draftAccount(accountName: String) = FinancialAccount(
+    val isDeposit = type == AccountType.DEPOSIT
+    val hasTerm = isDeposit && opened.isNotBlank() && maturity.isNotBlank()
+    fun draftAccount(accountName: String, includeOverride: Boolean = true) = FinancialAccount(
         recordId, accountName, type, Money(balance.number(balanceLabel), fx),
         rate.takeIf { it.isNotBlank() }?.number("Годовая ставка"),
         maturity.takeIf { it.isNotBlank() }?.let(LocalDate::parse),
-        capitalization = if (type == AccountType.DEPOSIT) capitalization else Capitalization.NONE,
+        capitalization = if (isDeposit) capitalization else Capitalization.NONE,
+        opened = opened.takeIf { isDeposit && it.isNotBlank() }?.let(LocalDate::parse),
+        openingPrincipal = principal.takeIf { isDeposit && opened.isNotBlank() && it.isNotBlank() }?.number("Сумма при открытии"),
+        termInterestOverride = manualInterest?.takeIf { includeOverride && hasTerm && it.isNotBlank() }
+            ?.number("Проценты за весь срок"),
     )
     val today = LocalDate.now()
-    val forecast = remember(type, balance, fx, rate, maturity, capitalization, today) {
-        if (type == AccountType.DEPOSIT && balance.isNotBlank() && rate.isNotBlank()) {
-            runCatching { draftAccount("Вклад").depositForecast(today) }.getOrNull()
-        } else null
+    val estimate = remember(type, balance, fx, rate, opened, principal, maturity, capitalization) {
+        if (isDeposit) runCatching { draftAccount("Вклад", includeOverride = false) }.getOrNull() else null
     }
+    val forecast = estimate?.depositForecast(today)
+    val autoInterest = estimate?.estimatedTermInterest()?.setScale(2, RoundingMode.HALF_UP).input()
 
     Panel(Modifier.fillMaxWidth()) {
         Choice("Тип счёта", type, AccountType.entries, AccountType::title) { type = it }
@@ -146,17 +166,31 @@ internal fun AccountForm(item: FinancialAccount?, defaultFx: Fx, model: DepotVie
     Panel(Modifier.fillMaxWidth()) {
         Copy("Условия счёта", 18, bold = true)
         NumberField("Годовая ставка, %", rate, { rate = it }, "Необязательно")
-        if (type == AccountType.DEPOSIT) {
+        if (isDeposit) {
             Choice("Капитализация", capitalization, Capitalization.entries, Capitalization::title) { capitalization = it }
+            DayField("Дата открытия", opened, optional = true) { opened = it }
+            if (opened.isNotBlank()) {
+                NumberField("Сумма при открытии, ${fx.name}", principal, { principal = it }, "Текущий остаток")
+            }
         }
         DayField("Дата окончания", maturity, optional = true, allowFuture = true) { maturity = it }
+        if (hasTerm) {
+            NumberField("Проценты за весь срок, ${fx.name}", manualInterest ?: autoInterest,
+                { manualInterest = it }, "Сумма по договору")
+            Copy(if (manualInterest != null) "Сумма введена вручную." else
+                if (autoInterest.isBlank()) "Укажите сумму и ставку для расчёта или введите проценты по договору."
+                else "Расчёт от даты открытия до окончания вклада.", 12, Muted)
+            if (manualInterest != null) {
+                Press("Вернуть автоматический расчёт", Modifier.fillMaxWidth(), secondary = true) { manualInterest = null }
+            }
+        }
     }
     if (forecast != null) {
         Panel(Modifier.fillMaxWidth()) {
             Copy("Прогноз процентов", 18, bold = true)
             Copy("За ближайший месяц · ${amount(forecast.monthlyInterest, fx)}")
-            forecast.termInterest?.let { Copy("До окончания вклада · ${amount(it, fx)}") }
-            if (maturity.isNotBlank() && forecast.termInterest == null) {
+            if (!hasTerm) forecast.termInterest?.let { Copy("До окончания вклада · ${amount(it, fx)}") }
+            if (!hasTerm && maturity.isNotBlank() && forecast.termInterest == null) {
                 Copy("Сумма за весь срок слишком велика для отображения.", 12, Muted)
             }
             val basis = "От текущего остатка по фактическим дням, исходя из 365 дней в году. Без учёта налогов."
@@ -320,7 +354,7 @@ internal fun DebtPanel(value: String, onValue: (String) -> Unit, fx: Fx, onFx: (
 }
 
 @Composable
-private fun MoneyField(
+internal fun MoneyField(
     label: String, value: String, onValue: (String) -> Unit, fx: Fx, fxLabel: String,
     hint: String = "", onFx: (Fx) -> Unit,
 ) {

@@ -31,6 +31,17 @@ data class AssetPlacement(
     override val deleted get() = false
 }
 
+internal data class GroupAssetRow(val key: String, val assets: List<AssetRef>, val portfolio: Portfolio?)
+
+internal fun Book.groupAssetRows(refs: List<AssetRef>): List<GroupAssetRow> {
+    val lots = activeLots.associateBy(Lot::id)
+    val portfolios = activePortfolios.associateBy(Portfolio::id)
+    fun portfolio(ref: AssetRef): Portfolio? =
+        if (ref.kind == AssetKind.LOT) portfolios[lots[ref.id]?.portfolioId] else null
+    return refs.groupBy { ref -> portfolio(ref)?.let { "portfolio:${it.id}" } ?: "${ref.kind.name}:${ref.id}" }
+        .map { (key, members) -> GroupAssetRow(key, members, portfolio(members.first())) }
+}
+
 internal class AssetOrganization(book: Book) {
     private val groups = book.activeAssetGroups.mapTo(hashSetOf(), AssetGroup::id)
     private val stored = book.assetPlacements.associateBy(AssetPlacement::asset)
@@ -57,9 +68,9 @@ private fun AssetRef.defaultOrder(): BigDecimal = buildString {
 
 internal fun orderAfter(previous: BigDecimal?) = previous?.add(BigDecimal.ONE) ?: BigDecimal.ZERO
 
-internal fun <T> List<T>.adjacentMove(index: Int, offset: Int, order: (T) -> BigDecimal): List<Pair<T, BigDecimal>> {
+internal fun <T> List<T>.moveBy(index: Int, offset: Int, order: (T) -> BigDecimal): List<Pair<T, BigDecimal>> {
     val target = index + offset
-    if (index !in indices || target !in indices || offset != -1 && offset != 1) return emptyList()
+    if (index !in indices || target !in indices || offset == 0) return emptyList()
     val item = this[index]
     val remaining = toMutableList().apply { removeAt(index) }
     val before = remaining.getOrNull(target - 1)?.let(order)

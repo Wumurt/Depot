@@ -61,8 +61,9 @@ fun balanceParts(book: Book, market: MarketCache, portfolioId: String? = null): 
     if (portfolioId != null) return BalanceParts(assets, debts)
     for (property in book.activeProperties) {
         val ref = AssetRef(AssetKind.PROPERTY, property.id)
-        assets.add(ValuationLine(ref, property.name, property.category.title, property.category, property.value.amount, property.value.currency))
-        addDebt(ref, property.name, property.category.title, property.debt)
+        val title = book.propertyCategoryTitle(property)
+        assets.add(ValuationLine(ref, property.name, title, property.category, property.value.amount, property.value.currency))
+        addDebt(ref, property.name, title, property.debt)
     }
     for (account in book.activeAccounts) {
         val ref = AssetRef(AssetKind.ACCOUNT, account.id)

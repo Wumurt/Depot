@@ -281,6 +281,7 @@ internal fun Category.icon() = when (this) {
     Category.DEPOSIT -> IconId.BANK
     Category.LOAN_GIVEN -> IconId.DOCUMENT
     Category.OTHER -> IconId.BOX
+    Category.CRYPTO -> IconId.COIN
     Category.BOND -> IconId.DOCUMENT
     Category.FUND -> IconId.BOX
     else -> IconId.CHART
@@ -299,6 +300,7 @@ internal fun Category.tone(): Color {
         Category.CAR -> Color(0xFF8277A5)
         Category.CASH -> Color(0xFF688C39)
         Category.OTHER -> Color(0xFF925E47)
+        Category.CRYPTO -> Color(0xFF7950A2)
         Category.DEPOSIT -> Color(0xFF376F65)
         Category.LOAN_GIVEN -> Color(0xFF4C699B)
     }
@@ -307,7 +309,7 @@ internal fun Category.tone(): Color {
 
 enum class IconId {
     LOGO, OVERVIEW, WALLET, BANK, HOME, SETTINGS, PLUS, DOWN, RIGHT, BACK, REFRESH, CAR, BOX, CHART,
-    DOCUMENT, DATE, CLOUD, KEY, SEARCH, EDIT, UPLOAD, DOWNLOAD, CHECK, ALERT, UP, GROUP,
+    DOCUMENT, DATE, CLOUD, KEY, SEARCH, EDIT, UPLOAD, DOWNLOAD, CHECK, ALERT, UP, GROUP, GRIP, COIN,
 }
 
 @Composable
@@ -377,6 +379,17 @@ internal fun Mark(icon: IconId, tint: Color = Ink, size: Int = 24) {
                 }
                 IconId.PLUS -> { lines(12, 5, 12, 19); lines(5, 12, 19, 12) }
                 IconId.DOWN -> lines(6, 9, 12, 15, 18, 9)
+                IconId.COIN -> {
+                    circle(12, 12, 8.5f)
+                    lines(9, 9, 14, 9, 16, 11, 14, 13, 9, 13, 9, 16)
+                    lines(12, 7, 12, 9)
+                    lines(12, 13, 12, 17)
+                }
+                IconId.GRIP -> {
+                    for (x in listOf(9f, 15f)) for (y in listOf(5f, 12f, 19f)) {
+                        drawCircle(tint, 1.65f, Offset(x, y))
+                    }
+                }
                 IconId.UP -> lines(6, 15, 12, 9, 18, 15)
                 IconId.GROUP -> lines(3, 19, 3, 5, 10, 5, 12, 8, 21, 8, 21, 19, 3, 19)
                 IconId.RIGHT -> lines(9, 6, 15, 12, 9, 18)

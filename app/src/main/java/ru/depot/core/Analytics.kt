@@ -69,7 +69,7 @@ internal fun Lot.matchingQuote(cache: MarketCache, lastSplit: LocalDate?): Quote
 internal fun Lot.matchingManualPrice(lastSplit: LocalDate?): Money? =
     manualPrice.takeIf { manualPriceUnitsDate == lastSplit }
 
-data class Slice(val category: Category, val amount: BigDecimal)
+data class Slice(val category: Category, val amount: BigDecimal, val title: String = category.title)
 
 data class Summary(
     val gross: BigDecimal,
@@ -109,7 +109,7 @@ fun analyze(
     val open = if (scope == SummaryScope.ALL) book.tradeReport(portfolioId).openLots else emptyList()
     val openIds = open.mapTo(hashSetOf()) { it.lot.id }
     val closedWithDebt = lots.count { it.id !in openIds && it.debt?.amount?.signum() == 1 }
-    val groups = mutableMapOf<Category, BigDecimal>()
+    val groups = mutableMapOf<Pair<Category, String>, BigDecimal>()
     var cost = BigDecimal.ZERO
     var securities = BigDecimal.ZERO
     var debt = BigDecimal.ZERO
@@ -120,9 +120,9 @@ fun analyze(
     var unpriced = 0
     var unknownCosts = 0
 
-    fun addValue(amount: BigDecimal, source: Fx, category: Category): BigDecimal? {
+    fun addValue(amount: BigDecimal, source: Fx, category: Category, title: String = category.title): BigDecimal? {
         val converted = market.rates.convert(amount, source, currency)
-        if (converted == null) missingValues++ else groups.merge(category, converted, BigDecimal::add)
+        if (converted == null) missingValues++ else groups.merge(category to title, converted, BigDecimal::add)
         return converted
     }
 
@@ -152,7 +152,7 @@ fun analyze(
     for (lot in lots) addDebt(lot.debt)
 
     for (item in properties) {
-        addValue(item.value.amount, item.value.currency, item.category)
+        addValue(item.value.amount, item.value.currency, item.category, book.propertyCategoryTitle(item))
         addDebt(item.debt)
     }
 
@@ -165,7 +165,7 @@ fun analyze(
     return Summary(
         groups.values.fold(BigDecimal.ZERO, BigDecimal::add), debt, cost, securities,
         missingValues, missingDebts, missingCosts, estimates, unpriced, unknownCosts,
-        groups.entries.sortedByDescending { it.value }.map { Slice(it.key, it.value) },
+        groups.entries.sortedByDescending { it.value }.map { (type, total) -> Slice(type.first, total, type.second) },
         open.size + properties.size + accounts.size + closedWithDebt,
         open.size + properties.size + accounts.count { !it.type.isDebt },
     )

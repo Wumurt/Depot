@@ -26,6 +26,15 @@ class ReleaseUpdateTest {
         assertNull(check(origin = "https://example.org"))
     }
 
+    @Test fun acceptsGitHubRepositoryCasingWithAnExactDownloadPath() {
+        assertEquals("1.6.0", check(repository = "Wumurt/Depot")?.version)
+        assertEquals("1.6.0", check(repository = "wumurt/DEPOT")?.version)
+        assertNull(check(repository = "Wumurt/other"))
+        assertNull(check(repository = "other/Depot"))
+        assertNull(check(downloadPath = "releases/Download"))
+        assertNull(check(urlSuffix = "?download=1"))
+    }
+
     @Test fun usesOnlyThePublicEndpointAndDistinguishesErrorsFromNoUpdate() {
         val source = GitHubReleases { request ->
             assertEquals("https://api.github.com/repos/Wumurt/depot/releases/latest", request.url)
@@ -59,12 +68,15 @@ class ReleaseUpdateTest {
         state: String = "uploaded",
         size: Int = 100,
         origin: String = "https://github.com",
+        repository: String = "Wumurt/depot",
+        downloadPath: String = "releases/download",
+        urlSuffix: String = "",
     ): ReleaseUpdate? = GitHubReleases {
         val json = """{
             "tag_name": "$tag", "draft": $draft, "prerelease": $prerelease,
             "html_url": "https://example.org/untrusted-page",
             "assets": [{"name": "$name", "state": "$state", "size": $size,
-                "browser_download_url": "$origin/Wumurt/depot/releases/download/$tag/$name"}]
+                "browser_download_url": "$origin/$repository/$downloadPath/$tag/$name$urlSuffix"}]
         }"""
         Reply(200, json.encodeToByteArray())
     }.updateFor(installed)

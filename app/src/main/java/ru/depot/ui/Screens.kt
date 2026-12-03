@@ -92,6 +92,8 @@ private fun DepotContent(data: DepotData, model: DepotViewModel) {
                 return@Column
             }
             val scroll = key(route, model.tab) { rememberScrollState() }
+            val reorder = remember(route, model.tab) { OrderDrag() }
+            if (data.settings.orderControl == OrderControl.DRAG) ScrollWhileReordering(reorder, scroll)
             if (route.page == Page.TABS) TopBar(data.settings.currency, model)
             else PageBar(titleFor(route), navigateBack)
             if (route.page == Page.ASSET_GROUP || route.page == Page.ASSET_GROUP_ADD) {
@@ -101,7 +103,7 @@ private fun DepotContent(data: DepotData, model: DepotViewModel) {
                 }
             } else key(route, model.tab) {
                 Column(
-                    Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(horizontal = 20.dp)
+                    Modifier.weight(1f).fillMaxWidth().orderViewport(reorder).verticalScroll(scroll).padding(horizontal = 20.dp)
                         .padding(top = 12.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
@@ -109,7 +111,7 @@ private fun DepotContent(data: DepotData, model: DepotViewModel) {
                         Page.TABS -> when (model.tab) {
                             Tab.OVERVIEW -> pageState.SaveableStateProvider(Tab.OVERVIEW.name) { Overview(data, model) }
                             Tab.PORTFOLIOS -> Portfolios(data, model)
-                            Tab.PROPERTY -> PropertyPage(data, model)
+                            Tab.PROPERTY -> PropertyPage(data, model, reorder)
                             Tab.ACCOUNTS -> AccountsPage(data, model)
                         }
                         Page.ADD -> AddPage(data, model)
@@ -128,7 +130,13 @@ private fun DepotContent(data: DepotData, model: DepotViewModel) {
                             DebtBreakdown(parts.debts, data, model)
                         }
                         Page.PORTFOLIO_FORM -> PortfolioForm(data.book.activePortfolios.find { it.id == route.id }, route.addLot, model)
-                        Page.PROPERTY_FORM -> PropertyForm(data.book.activeProperties.find { it.id == route.id }, data.settings.currency, model)
+                        Page.PROPERTY_FORM -> {
+                            val property = data.book.activeProperties.find { it.id == route.id }
+                            if (route.id != null && property == null) Copy("Имущество недоступно", 20, bold = true)
+                            else if (property?.crypto != null) CryptoForm(property, data.settings.currency, model)
+                            else PropertyForm(property, data.book, data.settings.currency, model)
+                        }
+                        Page.CRYPTO_FORM -> CryptoForm(null, data.settings.currency, model)
                         Page.ACCOUNT_FORM -> {
                             val account = data.book.activeAccounts.find { it.id == route.id }
                             if (route.id != null && account == null) Copy("Счёт недоступен", 20, bold = true)
@@ -148,10 +156,16 @@ private fun DepotContent(data: DepotData, model: DepotViewModel) {
                             brokerPicker.launch(arrayOf("*/*"))
                         }
                         Page.SETTINGS -> SettingsPage(data, model)
+                        Page.PROPERTY_CATEGORIES -> PropertyCategoriesPage(data.book, model)
+                        Page.PROPERTY_CATEGORY_FORM -> {
+                            val category = data.book.activePropertyCategories.find { it.id == route.id }
+                            if (route.id != null && category == null) Copy("Категория недоступна", 20, bold = true)
+                            else PropertyCategoryForm(category, model)
+                        }
                         Page.CLOUD -> CloudForm(data.settings.cloud, model)
                         Page.KEY -> KeyForm(data.settings.marketKey, model)
                         Page.CURRENCY -> CurrencyPage(data.settings.currency, model)
-                        Page.ASSET_GROUPS -> AssetGroupsList(data.book, model)
+                        Page.ASSET_GROUPS -> AssetGroupsList(data.book, data.settings.orderControl, model, reorder)
                         Page.ASSET_GROUP_FORM -> AssetGroupForm(data.book, route.id, model)
                         Page.ASSET_GROUP, Page.ASSET_GROUP_ADD -> Unit
                     }
@@ -175,12 +189,15 @@ private fun titleFor(route: Route) = when (route.page) {
     Page.DEBT_DETAILS -> "Долги"
     Page.PORTFOLIO_FORM -> if (route.id == null) "Новый портфель" else "Настройки портфеля"
     Page.PROPERTY_FORM -> if (route.id == null) "Новый актив" else "Редактирование актива"
+    Page.CRYPTO_FORM -> "Новый криптоактив"
     Page.ACCOUNT_FORM -> if (route.id == null) "Новый счёт" else "Редактирование счёта"
     Page.LOT_FORM -> if (route.id == null) "Добавить покупку" else "Редактирование покупки"
     Page.LOT_BATCH -> "Несколько покупок"
     Page.LOT_IMPORT -> "Импорт покупок"
     Page.BROKER_IMPORT -> "Брокерский отчёт"
     Page.SETTINGS -> "Настройки"
+    Page.PROPERTY_CATEGORIES -> "Категории имущества"
+    Page.PROPERTY_CATEGORY_FORM -> if (route.id == null) "Новая категория" else "Редактирование категории"
     Page.CLOUD -> "Облачная синхронизация"
     Page.KEY -> "Зарубежные котировки"
     Page.CURRENCY -> "Валюта отображения"
@@ -428,9 +445,11 @@ private fun Portfolios(data: DepotData, model: DepotViewModel) {
 }
 
 @Composable
-private fun PropertyPage(data: DepotData, model: DepotViewModel) {
+private fun PropertyPage(data: DepotData, model: DepotViewModel, drag: OrderDrag) {
     val fx = data.settings.currency
-    val assets = data.book.activeProperties.sortedBy { it.name.lowercase(Russian) }
+    val sort = data.settings.propertySort
+    val control = data.settings.orderControl
+    val assets = remember(data.book, data.market.rates, sort, fx) { data.book.sortedProperties(sort, data.market.rates, fx) }
     val result = remember(data.book, data.market, fx) { analyze(data.book, data.market, fx, scope = SummaryScope.PROPERTY) }
     Column {
         Copy("Личные активы", 11, Moss, bold = true)
@@ -442,15 +461,30 @@ private fun PropertyPage(data: DepotData, model: DepotViewModel) {
     if (assets.isEmpty()) {
         Empty("Ваше имущество", "Добавьте квартиру, машину, деньги или другой актив с текущей оценкой.",
             IconId.HOME, "Добавить имущество") { model.go(Page.PROPERTY_FORM) }
+        Press("Добавить криптоактив", Modifier.fillMaxWidth(), IconId.COIN, secondary = true) { model.go(Page.CRYPTO_FORM) }
     } else {
         OverviewAllocation(data, result, SummaryScope.PROPERTY)
         Press("Добавить имущество", Modifier.fillMaxWidth(), IconId.PLUS, secondary = true) { model.go(Page.PROPERTY_FORM) }
-        for (asset in assets) {
-            val converted = data.market.rates.convert(asset.value, fx)
-            val price = converted?.let { amount(it, fx) } ?: amount(asset.value.amount, asset.value.currency)
-            AssetRow(asset.name, asset.category.title, price,
-                asset.debt?.let { "Долг ${amount(it.amount, it.currency)}" },
-                asset.category.icon(), asset.category.tone()) { model.go(Page.PROPERTY_FORM, asset.id) }
+        Press("Добавить криптоактив", Modifier.fillMaxWidth(), IconId.COIN, secondary = true) { model.go(Page.CRYPTO_FORM) }
+        Choice("Сортировка имущества", sort, PropertySort.entries, PropertySort::title, model::propertySort)
+        for ((index, asset) in assets.withIndex()) key(asset.id) {
+            val order = if (sort == PropertySort.MANUAL) Modifier.orderRow(drag, index, control) else Modifier
+            Column(order, horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val converted = data.market.rates.convert(asset.value, fx)
+                val price = converted?.let { amount(it, fx) } ?: amount(asset.value.amount, asset.value.currency)
+                val detail = asset.crypto?.let { crypto ->
+                    listOfNotNull("${decimal(crypto.quantity, 18)} ${crypto.symbol}", crypto.storage.takeIf(String::isNotBlank))
+                        .joinToString(" · ")
+                } ?: data.book.propertyCategoryTitle(asset)
+                AssetRow(asset.name, detail, price,
+                    asset.debt?.let { "Долг ${amount(it.amount, it.currency)}" },
+                    asset.category.icon(), asset.category.tone()) { model.go(Page.PROPERTY_FORM, asset.id) }
+                if (sort == PropertySort.MANUAL) {
+                    OrderControls(asset.name, index, assets.lastIndex, model.working, control, drag) {
+                        model.moveProperty(asset.id, it)
+                    }
+                }
+            }
         }
     }
 }
@@ -488,6 +522,7 @@ private fun AccountRows(title: String, accounts: List<FinancialAccount>, data: D
         val details = buildList {
             add(account.type.title)
             account.annualRate?.let { add("${decimal(it, 8)}% годовых") }
+            account.opened?.let { add("с ${it.label()}") }
             account.maturity?.let { add("до ${it.label()}") }
         }.joinToString(" · ")
         val forecast = account.depositForecast(LocalDate.now())
@@ -495,8 +530,12 @@ private fun AccountRows(title: String, accounts: List<FinancialAccount>, data: D
             append(details)
             forecast?.let {
                 append("\nЗа ближайший месяц · ").append(amount(it.monthlyInterest, balance.currency))
-                it.termInterest?.let { total -> append("\nДо окончания · ").append(amount(total, balance.currency)) }
             }
+            val contract = account.contractInterest()
+            if (contract != null) {
+                append(if (account.termInterestOverride == null) "\nЗа весь срок · " else "\nПо договору · ")
+                    .append(amount(contract, balance.currency))
+            } else forecast?.termInterest?.let { append("\nДо окончания · ").append(amount(it, balance.currency)) }
         }
         val original = amount(balance.amount, balance.currency).takeIf { converted != null && fx != balance.currency }
         val tint = if (account.type.isDebt) Rust else account.type.assetCategory?.tone() ?: Moss
@@ -526,6 +565,9 @@ private fun AddPage(data: DepotData, model: DepotViewModel) {
     AssetRow("Имущество", "Недвижимость, транспорт, деньги", "", null, IconId.HOME) {
         model.replace(Page.PROPERTY_FORM)
     }
+    AssetRow("Криптоактив", "Количество монет и ручная оценка", "", null, IconId.COIN) {
+        model.replace(Page.CRYPTO_FORM)
+    }
     AssetRow("Счёт", "Вклад, заём или кредит", "", null, IconId.BANK) {
         model.replace(Page.ACCOUNT_FORM)
     }
@@ -546,6 +588,10 @@ private fun SettingsPage(data: DepotData, model: DepotViewModel) {
     val synced = data.settings.syncedAt
     Panel(Modifier.fillMaxWidth()) {
         Choice("Тема", data.settings.theme, ThemeMode.entries, ThemeMode::title, model::theme)
+        Choice("Изменение порядка", data.settings.orderControl, OrderControl.entries, OrderControl::title, model::orderControl)
+    }
+    AssetRow("Категории имущества", "Создание и редактирование категорий", "", null, IconId.GROUP) {
+        model.go(Page.PROPERTY_CATEGORIES)
     }
     Copy("Данные и валюта", 26, bold = true)
     AssetRow("Валюта отображения", "Курсы Банка России", data.settings.currency.name, null, IconId.REFRESH) {

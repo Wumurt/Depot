@@ -36,6 +36,12 @@ internal sealed interface OverviewAsset {
 
     data class PortfolioRow(val portfolio: Portfolio, val positions: List<OverviewPosition>, override val value: OverviewValue) : OverviewAsset {
         override val title get() = portfolio.name
+
+        fun valueForCurrency(preferred: Fx): Pair<OverviewValue, Fx> {
+            val native = positions.map { it.holding.listing.currency }.distinct().singleOrNull()
+            return if (value.amount == null && native != null) positions.map(OverviewPosition::nativeValue).total() to native
+            else value to preferred
+        }
     }
 }
 
@@ -45,19 +51,23 @@ internal fun overviewAssets(book: Book, market: MarketCache, currency: Fx): List
     for (portfolio in book.activePortfolios) {
         val lots = byPortfolio[portfolio.id].orEmpty()
         if (lots.isEmpty()) continue
-        val positions = portfolioHoldings(TradeReport(lots, emptyList()), market).map { holding ->
-            val native = holding.lots.map { OverviewValue(it.position.amount, it.position.estimated) }
-            val converted = native.map { value ->
-                value.copy(amount = value.amount?.let { market.rates.convert(it, holding.listing.currency, currency) })
-            }
-            OverviewPosition(holding, converted.total(), native.total())
-        }
-        add(OverviewAsset.PortfolioRow(portfolio, positions, positions.map(OverviewPosition::value).total()))
+        add(overviewPortfolio(portfolio, lots, market, currency))
     }
     for (entry in balanceParts(book, market).assets) {
         if (entry.ref.kind == AssetKind.LOT) continue
         add(OverviewAsset.Separate(entry, OverviewValue(entry.amount?.let { market.rates.convert(it, entry.currency, currency) })))
     }
+}
+
+internal fun overviewPortfolio(portfolio: Portfolio, lots: List<OpenLot>, market: MarketCache, currency: Fx): OverviewAsset.PortfolioRow {
+    val positions = portfolioHoldings(TradeReport(lots, emptyList()), market).map { holding ->
+        val native = holding.lots.map { OverviewValue(it.position.amount, it.position.estimated) }
+        val converted = native.map { value ->
+            value.copy(amount = value.amount?.let { market.rates.convert(it, holding.listing.currency, currency) })
+        }
+        OverviewPosition(holding, converted.total(), native.total())
+    }
+    return OverviewAsset.PortfolioRow(portfolio, positions, positions.map(OverviewPosition::value).total())
 }
 
 private fun List<OverviewValue>.total(): OverviewValue {

@@ -18,6 +18,21 @@ private val annualPercentDayCount = BigDecimal(36500)
 // Keep the size of a projected balance bounded even for extreme imported dates or rates.
 private val forecastBalanceLimit = BigDecimal("1E+80")
 
+/** Computes interest from the opening date using the agreed principal and the capitalization schedule. */
+fun FinancialAccount.estimatedTermInterest(): BigDecimal? {
+    if (type != AccountType.DEPOSIT || deleted) return null
+    val start = opened ?: return null
+    val end = maturity ?: return null
+    val rate = annualRate ?: return null
+    val principal = openingPrincipal ?: balance.amount
+    val dailyRate = rate.divide(annualPercentDayCount, precision)
+    return if (capitalization == Capitalization.MONTHLY) principal.compoundInterest(start, end, dailyRate)
+    else principal.simpleInterest(start, end, dailyRate)
+}
+
+fun FinancialAccount.contractInterest(): BigDecimal? =
+    if (deleted) null else termInterestOverride ?: estimatedTermInterest()
+
 /** Estimates future interest on the current balance using actual days and a 365-day year. */
 fun FinancialAccount.depositForecast(asOf: LocalDate): DepositForecast? {
     val rate = annualRate ?: return null

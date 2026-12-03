@@ -54,8 +54,10 @@ internal fun AssetBreakdown(data: DepotData, sort: AssetSort, onSort: (AssetSort
 }
 
 @Composable
-private fun PortfolioBreakdown(item: OverviewAsset.PortfolioRow, fx: Fx, sort: AssetSort, expanded: Boolean,
-                               model: DepotViewModel, onToggle: () -> Unit) {
+internal fun PortfolioBreakdown(
+    item: OverviewAsset.PortfolioRow, fx: Fx, sort: AssetSort, expanded: Boolean,
+    model: DepotViewModel, actions: (@Composable () -> Unit)? = null, onToggle: () -> Unit,
+) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Panel(Modifier.fillMaxWidth().semantics { stateDescription = if (expanded) "Развёрнут" else "Свёрнут" }, onClick = onToggle) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -65,10 +67,11 @@ private fun PortfolioBreakdown(item: OverviewAsset.PortfolioRow, fx: Fx, sort: A
                     val count = item.positions.size
                     Copy("$count ${plural(count, "бумага", "бумаги", "бумаг")}", 12, Muted)
                 }
-                Copy(item.value.formatted(fx), 13, bold = true, mono = true)
+                Copy(item.formatted(fx), 13, bold = true, mono = true)
                 Mark(if (expanded) IconId.UP else IconId.DOWN, Muted, 18)
             }
         }
+        actions?.invoke()
         if (expanded) Column(Modifier.fillMaxWidth().padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val positions = remember(item.positions, sort) {
                 sort.sorted(item.positions, { it.holding.listing.symbol }) { it.value.amount }
@@ -97,7 +100,10 @@ private fun ValuationRow(entry: ValuationLine, value: String, model: DepotViewMo
     }
 }
 
-private fun OverviewValue.formatted(fx: Fx): String = amount?.let { (if (approximate) "≈ " else "") + amount(it, fx) } ?: "—"
+internal fun OverviewAsset.PortfolioRow.formatted(fx: Fx): String =
+    valueForCurrency(fx).let { (value, currency) -> value.formatted(currency) }
+
+internal fun OverviewValue.formatted(fx: Fx): String = amount?.let { (if (approximate) "≈ " else "") + amount(it, fx) } ?: "—"
 
 @Composable
 internal fun QuoteIssuesPage(data: DepotData, portfolioId: String?, model: DepotViewModel, missingCosts: Boolean = false) {
@@ -210,10 +216,11 @@ internal fun OverviewAllocation(data: DepotData, summary: Summary, scope: Summar
 @Composable
 private fun AssetAllocation(summary: Summary, fx: Fx, previewSize: Int = 3) {
     val categories = remember(summary) {
-        CapitalDistribution(summary.allocation.filter { it.amount.signum() > 0 }.map { CapitalSlice(it.category, it.amount) },
-            summary.missingValues)
+        CapitalDistribution(summary.allocation.filter { it.amount.signum() > 0 }
+            .map { CapitalSlice(it.category to it.title, it.amount) }, summary.missingValues)
     }
-    DistributionCard("Структура активов", categories, fx, Category::title, color = { it.tone() }, previewSize = previewSize)
+    DistributionCard("Структура активов", categories, fx, { it.second }, color = { (category, title) -> category.tone().takeIf { title == category.title } },
+        previewSize = previewSize)
 }
 
 @Composable

@@ -1,9 +1,7 @@
 package ru.depot.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
@@ -20,31 +18,35 @@ import ru.depot.data.DepotData
 private const val ungrouped = "Без группы"
 
 @Composable
-internal fun AssetGroupsList(book: Book, model: DepotViewModel) {
+internal fun AssetGroupsList(book: Book, control: OrderControl, model: DepotViewModel, drag: OrderDrag) {
     val groups = remember(book) { book.activeAssetGroups }
     Press("Новая группа", Modifier.fillMaxWidth(), IconId.PLUS, enabled = !model.working) {
         model.go(Page.ASSET_GROUP_FORM)
     }
     for ((index, group) in groups.withIndex()) {
         key(group.id) {
-            Panel(Modifier.fillMaxWidth(), onClick = { model.go(Page.ASSET_GROUP, group.id) }) {
-                val count = remember(book, group.id) { book.assetRefs(group.id).size }
+            Panel(Modifier.fillMaxWidth().orderRow(drag, index, control)) {
+                val count = remember(book, group.id) { book.groupAssetRows(book.assetRefs(group.id)).size }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Tile(IconId.GROUP)
-                    Column(Modifier.weight(1f)) {
-                        Copy(group.name, 16, bold = true)
-                        Copy(assetCount(count), 12, Muted)
+                    Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable(role = Role.Button) {
+                        model.go(Page.ASSET_GROUP, group.id)
+                    }, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Tile(IconId.GROUP)
+                        Column(Modifier.weight(1f)) {
+                            Copy(group.name, 16, bold = true)
+                            Copy(assetCount(count), 12, Muted)
+                        }
+                        Mark(IconId.RIGHT, Muted, 15)
                     }
-                    OrderControls(group.name, index, groups.lastIndex, model.working) { offset ->
+                    OrderControls(group.name, index, groups.lastIndex, model.working, control, drag) { offset ->
                         model.moveAssetGroup(group.id, offset)
                     }
-                    Mark(IconId.RIGHT, Muted, 15)
                 }
             }
         }
     }
-    val unassignedCount = remember(book) { book.assetRefs(null).size }
+    val unassignedCount = remember(book) { book.groupAssetRows(book.assetRefs(null)).size }
     AssetRow(ungrouped, assetCount(unassignedCount), "", null, IconId.BOX) { model.go(Page.ASSET_GROUP) }
 }
 
@@ -78,18 +80,28 @@ internal fun AssetGroupScreen(data: DepotData, groupId: String?, adding: Boolean
         Box(modifier.fillMaxWidth().padding(20.dp)) { Copy("Группа недоступна", 20, bold = true) }
         return
     }
-    val members = remember(book, groupId) { book.assetRefs(groupId) }
-    val assets = remember(book, data.market, data.settings.currency) { describeAssets(data) }
-    val candidates = remember(assets, members) {
-        val existing = members.toHashSet()
-        assets.keys.filterNot { it in existing }.sortedBy { assets.getValue(it).title.lowercase(Russian) }
+    val memberRefs = remember(book, groupId) { book.assetRefs(groupId) }
+    val members = remember(book, memberRefs) { book.groupAssetRows(memberRefs) }
+    val assets = remember(book, data.market) { balanceParts(book, data.market).assets.associateBy(ValuationLine::ref) }
+    val open = remember(book) { book.tradeReport().openLots.associateBy { it.lot.id } }
+    val fx = data.settings.currency
+    val candidates = remember(book, assets, memberRefs) {
+        val existing = memberRefs.toHashSet()
+        book.groupAssetRows(assets.keys.filterNot { it in existing }).sortedBy { row ->
+            (row.portfolio?.name ?: assets.getValue(row.assets.first()).title).lowercase(Russian)
+        }
     }
     val assignments = remember(book) {
         val names = book.activeAssetGroups.associate { it.id to it.name }
         book.assetPlacements.mapNotNull { placement -> names[placement.groupId]?.let { placement.asset to it } }.toMap()
     }
     var chosen by rememberSaveable { mutableStateOf(emptyList<String>()) }
-    var moving by remember { mutableStateOf<AssetRef?>(null) }
+    var expanded by rememberSaveable(groupId) { mutableStateOf(emptyList<String>()) }
+    var moving by remember { mutableStateOf<String?>(null) }
+    val drag = remember { OrderDrag() }
+    val control = data.settings.orderControl
+    val scroll = rememberScrollState()
+    if (control == OrderControl.DRAG) ScrollWhileReordering(drag, scroll)
 
     Column(modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
@@ -99,58 +111,76 @@ internal fun AssetGroupScreen(data: DepotData, groupId: String?, adding: Boolean
                 model.go(Page.ASSET_GROUP_FORM, group.id)
             }
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 24.dp),
+        Column(Modifier.weight(1f).fillMaxWidth().orderViewport(drag).verticalScroll(scroll)
+            .padding(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (adding) {
-                if (candidates.isEmpty()) item { Copy("Все активы уже в группе.", 14, Muted) }
-                items(candidates, key = AssetRef::itemKey) { ref ->
-                    val selected = ref.itemKey() in chosen
+                if (candidates.isEmpty()) Copy("Все активы уже в группе.", 14, Muted)
+                for (row in candidates) key(row.key) {
+                    val selected = row.key in chosen
                     val toggle = Modifier.fillMaxWidth().toggleable(selected, role = Role.Checkbox) { checked ->
-                        chosen = if (checked) chosen + ref.itemKey() else chosen - ref.itemKey()
+                        chosen = if (checked) chosen + row.key else chosen - row.key
                     }
+                    val preview = remember(row, open, data.market, fx) { row.preview(open, data.market, fx) }
                     Panel(toggle, color = if (selected) Tint else Surface) {
-                        AssetDetails(assets.getValue(ref), selected)
-                        assignments[ref]?.let { Copy("Сейчас в группе «$it»", 12, Muted) }
+                        AssetDetails(row.details(assets, preview, data.market.rates, fx), selected)
+                        val assigned = row.assets.mapNotNull(assignments::get).distinct()
+                        if (assigned.isNotEmpty()) Copy(assigned.joinToString(prefix = "Группы · "), 12, Muted)
                     }
                 }
             } else {
-                if (group != null && candidates.isNotEmpty()) item {
+                if (group != null && candidates.isNotEmpty()) {
                     Press("Добавить активы", Modifier.fillMaxWidth(), IconId.PLUS, enabled = !model.working) {
                         model.go(Page.ASSET_GROUP_ADD, group.id)
                     }
                 }
-                if (members.isEmpty()) item { Copy("В этой группе пока нет активов.", 14, Muted) }
-                itemsIndexed(members, key = { _, ref -> ref.itemKey() }) { index, ref ->
-                    val asset = assets.getValue(ref)
-                    Panel(Modifier.fillMaxWidth()) {
-                        AssetDetails(asset)
+                if (members.isEmpty()) Copy("В этой группе пока нет активов.", 14, Muted)
+                for ((index, row) in members.withIndex()) key(row.key) {
+                    val portfolio = remember(row, open, data.market, fx) { row.preview(open, data.market, fx) }
+                    val asset = row.details(assets, portfolio, data.market.rates, fx)
+                    val order = Modifier.fillMaxWidth().orderRow(drag, index, control)
+                    val controls: @Composable () -> Unit = {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                            if (book.activeAssetGroups.isNotEmpty()) IconPress(IconId.GROUP, "Переместить ${asset.title}", !model.working) {
-                                moving = ref
+                            if (portfolio != null) IconPress(IconId.WALLET, "Открыть портфель ${asset.title}") {
+                                model.go(Page.PORTFOLIO, portfolio.portfolio.id)
                             }
-                            OrderControls(asset.title, index, members.lastIndex, model.working) { offset ->
-                                model.moveAsset(ref, groupId, offset)
+                            if (book.activeAssetGroups.isNotEmpty()) IconPress(IconId.GROUP, "Переместить ${asset.title}", !model.working) {
+                                moving = row.key
+                            }
+                            OrderControls(asset.title, index, members.lastIndex, model.working, control, drag) { offset ->
+                                model.moveGroupedAsset(groupId, row.key, offset)
                             }
                         }
+                    }
+                    if (portfolio != null) Column(order) {
+                        val isExpanded = row.key in expanded
+                        PortfolioBreakdown(portfolio, fx, AssetSort.VALUE_DESC, isExpanded, model, controls) {
+                            expanded = if (isExpanded) expanded - row.key else expanded + row.key
+                        }
+                    } else Panel(order) {
+                        AssetDetails(asset)
+                        controls()
                     }
                 }
             }
         }
         if (adding) {
-            val marked = candidates.filter { it.itemKey() in chosen }
-            val action = if (marked.any { it in assignments }) "Переместить" else "Добавить"
+            val marked = candidates.filter { it.key in chosen }
+            val refs = marked.flatMap(GroupAssetRow::assets)
+            val action = if (refs.any { it in assignments }) "Переместить" else "Добавить"
             Press(if (marked.isEmpty()) action else "$action (${marked.size})",
                 Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), IconId.CHECK,
                 enabled = marked.isNotEmpty() && !model.working) {
-                model.placeAssets(marked, groupId)
+                model.placeAssets(refs, groupId)
             }
         }
     }
-    val selected = moving
-    if (selected != null && selected in assets) {
-        MoveAssetDialog(assets.getValue(selected).title, book, groupId, { moving = null }) { destination ->
+    val selected = members.find { it.key == moving }
+    if (selected != null) {
+        val title = selected.portfolio?.name ?: assets.getValue(selected.assets.first()).title
+        MoveAssetDialog(title, book, groupId, { moving = null }) { destination ->
             moving = null
-            model.placeAssets(listOf(selected), destination)
+            model.placeAssets(selected.assets, destination)
         }
     }
 }
@@ -173,17 +203,9 @@ private fun MoveAssetDialog(title: String, book: Book, current: String?, close: 
 }
 
 @Composable
-private fun OrderControls(title: String, index: Int, lastIndex: Int, working: Boolean, move: (Int) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        IconPress(IconId.UP, "Поднять $title", index > 0 && !working) { move(-1) }
-        IconPress(IconId.DOWN, "Опустить $title", index < lastIndex && !working) { move(1) }
-    }
-}
-
-@Composable
 private fun AssetDetails(asset: GroupAsset, selected: Boolean = false) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-        Tile(asset.category.icon(), asset.category.tone())
+        Tile(asset.icon ?: asset.category.icon(), asset.category.tone())
         Column(Modifier.weight(1f)) {
             Copy(asset.title, 16, bold = true)
             Copy(asset.detail, 12, Muted)
@@ -193,34 +215,24 @@ private fun AssetDetails(asset: GroupAsset, selected: Boolean = false) {
     }
 }
 
-private data class GroupAsset(val title: String, val detail: String, val value: String, val category: Category)
+private data class GroupAsset(val title: String, val detail: String, val value: String, val category: Category, val icon: IconId? = null)
 
-private fun describeAssets(data: DepotData): Map<AssetRef, GroupAsset> = buildMap {
-    val book = data.book
-    val fx = data.settings.currency
-    val portfolios = book.activePortfolios.associateBy(Portfolio::id)
-    fun value(money: Money): String = data.market.rates.convert(money, fx)?.let { amount(it, fx) }
-        ?: amount(money.amount, money.currency)
-    for (open in book.tradeReport().openLots) {
-        val lot = open.lot
-        val position = open.position(data.market)
-        val total = position.amount?.let { original ->
-            data.market.rates.convert(original, position.currency, fx)?.let { amount(it, fx) }
-                ?: amount(original, position.currency)
-        } ?: "—"
-        val detail = listOfNotNull(portfolios[lot.portfolioId]?.name, open.remainingQuantity.shareUnits(), lot.purchased.label())
-            .joinToString(" · ")
-        put(AssetRef(AssetKind.LOT, lot.id), GroupAsset(lot.listing.symbol, detail, total, lot.listing.category))
+private fun GroupAssetRow.preview(open: Map<String, OpenLot>, market: MarketCache, fx: Fx): OverviewAsset.PortfolioRow? =
+    portfolio?.let { overviewPortfolio(it, assets.mapNotNull { ref -> open[ref.id] }, market, fx) }
+
+private fun GroupAssetRow.details(
+    entries: Map<AssetRef, ValuationLine>, preview: OverviewAsset.PortfolioRow?, rates: Rates, fx: Fx,
+): GroupAsset {
+    if (preview != null) {
+        val count = preview.positions.size
+        return GroupAsset(preview.title, "$count ${plural(count, "бумага", "бумаги", "бумаг")}",
+            preview.formatted(fx), Category.STOCK, IconId.WALLET)
     }
-    for (property in book.activeProperties) {
-        put(AssetRef(AssetKind.PROPERTY, property.id), GroupAsset(property.name, property.category.title, value(property.value), property.category))
-    }
-    for (account in book.activeAccounts) {
-        val category = account.type.assetCategory ?: continue
-        put(AssetRef(AssetKind.ACCOUNT, account.id), GroupAsset(account.name, account.type.title, value(account.balance), category))
-    }
+    val entry = entries.getValue(assets.first())
+    val value = entry.amount?.let { original ->
+        rates.convert(original, entry.currency, fx)?.let { amount(it, fx) } ?: amount(original, entry.currency)
+    } ?: "—"
+    return GroupAsset(entry.title, entry.detail, value, entry.category ?: Category.OTHER)
 }
-
-private fun AssetRef.itemKey() = "${kind.name}:$id"
 
 private fun assetCount(count: Int) = "$count ${plural(count, "актив", "актива", "активов")}"

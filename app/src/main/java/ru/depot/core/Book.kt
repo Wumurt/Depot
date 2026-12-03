@@ -29,7 +29,7 @@ enum class Fx(val sign: String) {
 enum class Category(val title: String, val isProperty: Boolean = false) {
     STOCK("Акции"), BOND("Облигации"), FUND("Фонды"), SECURITY("Прочие бумаги"),
     HOME("Недвижимость", true), CAR("Транспорт", true), CASH("Деньги", true), OTHER("Другое", true),
-    DEPOSIT("Вклады"), LOAN_GIVEN("Выданные займы");
+    DEPOSIT("Вклады"), LOAN_GIVEN("Выданные займы"), CRYPTO("Криптоактивы", true);
 
     val isSecurity get() = ordinal <= SECURITY.ordinal
 }
@@ -121,6 +121,15 @@ data class Lot(
     }
 }
 
+data class PropertyCategory(
+    override val id: String,
+    val name: String,
+    override val stamp: Stamp = Stamp.Initial,
+    override val deleted: Boolean = false,
+) : Entry {
+    init { require(id.isNotBlank() && name.isNotBlank() && name.length <= 60) }
+}
+
 data class Property(
     override val id: String,
     val name: String,
@@ -131,10 +140,19 @@ data class Property(
     val note: String = "",
     override val stamp: Stamp = Stamp.Initial,
     override val deleted: Boolean = false,
+    val customCategoryId: String? = null,
+    val crypto: CryptoHolding? = null,
 ) : Entry {
     init {
         require(id.isNotBlank() && name.isNotBlank() && name.length <= 100)
+        require(customCategoryId == null || customCategoryId.isNotBlank() && category == Category.OTHER)
         require(category.isProperty && note.length <= 1000)
+        require((category == Category.CRYPTO) == (crypto != null))
+        if (crypto != null) {
+            require(value.currency == crypto.unitPrice.currency && value.amount.compareTo(crypto.value.amount) == 0) {
+                "Стоимость криптоактива должна соответствовать количеству и цене монеты"
+            }
+        }
     }
 }
 
@@ -157,11 +175,19 @@ data class FinancialAccount(
     override val stamp: Stamp = Stamp.Initial,
     override val deleted: Boolean = false,
     val capitalization: Capitalization = Capitalization.NONE,
+    val opened: LocalDate? = null,
+    val openingPrincipal: BigDecimal? = null,
+    val termInterestOverride: BigDecimal? = null,
 ) : Entry {
     init {
         require(id.isNotBlank() && name.isNotBlank() && name.length <= 100)
         require(annualRate == null || annualRate.signum() >= 0 && annualRate.scale() in 0..8 && annualRate.precision() <= 24)
-        require(type == AccountType.DEPOSIT || capitalization == Capitalization.NONE)
+        require(type == AccountType.DEPOSIT ||
+            capitalization == Capitalization.NONE && opened == null && openingPrincipal == null && termInterestOverride == null)
+        require(opened == null || maturity == null || opened < maturity) { "Дата окончания должна быть позже даты открытия" }
+        require(openingPrincipal == null || opened != null) { "Укажите дату открытия вклада" }
+        require(termInterestOverride == null || opened != null && maturity != null) { "Укажите обе даты вклада" }
+        listOfNotNull(openingPrincipal, termInterestOverride).forEach { amount -> Money(amount, balance.currency) }
     }
 }
 
@@ -175,12 +201,54 @@ data class Book(
     val sales: List<Sale> = emptyList(),
     val splits: List<StockSplit> = emptyList(),
     val cashOperations: List<CashOperation> = emptyList(),
+    val propertyCategories: List<PropertyCategory> = emptyList(),
+    val propertyOrders: List<PropertyOrder> = emptyList(),
 ) {
     val activeLots get() = lots.filterNot { it.deleted }
     val activeSales get() = sales.filterNot { it.deleted }
     val activeProperties get() = properties.filterNot { it.deleted }
     val activeAccounts get() = accounts.filterNot { it.deleted }
     val activeCashOperations get() = cashOperations.filterNot { it.deleted }
+    val activePropertyCategories by lazy {
+        propertyCategories.filterNot(PropertyCategory::deleted).sortedBy { it.name.lowercase(Locale.ROOT) }
+    }
+    private val propertyCategoryNames by lazy {
+        fun key(name: String) = name.lowercase(Locale.ROOT)
+        val reserved = activePropertyCategories.mapTo(hashSetOf()) { key(it.name) }
+        val used = Category.entries.filter(Category::isProperty).mapTo(hashSetOf()) { key(it.title) }
+        activePropertyCategories.sortedBy(PropertyCategory::id).associate { category ->
+            val title = if (used.add(key(category.name))) category.name else {
+                generateSequence(2) { it + 1 }.map { "${category.name} · $it" }
+                    .first { key(it) !in reserved && used.add(key(it)) }
+            }
+            category.id to title
+        }
+    }
+
+    fun propertyCategoryName(category: PropertyCategory): String = propertyCategoryNames[category.id] ?: category.name
+
+    fun propertyCategoryTitle(property: Property): String =
+        propertyCategoryNames[property.customCategoryId] ?: property.category.title
+
+    fun withPropertyCategory(id: String, name: String, stamp: Stamp): Book {
+        val existing = propertyCategories.find { it.id == id }
+        require(existing?.deleted != true) { "Категория уже удалена" }
+        val trimmed = name.trim()
+        require(trimmed.isNotBlank() && trimmed.length <= 60) { "Введите название категории до 60 символов" }
+        require(Category.entries.none { it.isProperty && it.title.equals(trimmed, ignoreCase = true) } &&
+            activePropertyCategories.none { it.id != id && it.name.equals(trimmed, ignoreCase = true) }) {
+            "Категория с таким названием уже есть"
+        }
+        if (existing != null && (stamp <= existing.stamp || trimmed == existing.name)) return this
+        return copy(propertyCategories = mergeEntries(propertyCategories, listOf(PropertyCategory(id, trimmed, stamp))))
+    }
+
+    fun withoutPropertyCategory(id: String, stamp: Stamp): Book {
+        val existing = propertyCategories.find { it.id == id && !it.deleted } ?: return this
+        if (stamp <= existing.stamp) return this
+        return copy(propertyCategories = mergeEntries(propertyCategories, listOf(existing.copy(stamp = stamp, deleted = true))))
+    }
+
     private val trading by lazy { Trading(lots, sales, splits) }
 
     fun instrumentKey(portfolioId: String, listing: Listing): String = trading.instrumentKey(portfolioId, listing)
@@ -241,24 +309,61 @@ data class Book(
         val group = assetOrganization
         val current = group.placement(asset) ?: return this
         val assets = group.inGroup(group.groupOf(current))
-        val moved = assets.adjacentMove(assets.indexOf(current), offset, AssetPlacement::order)
+        val moved = assets.moveBy(assets.indexOf(current), offset, AssetPlacement::order)
         if (moved.isEmpty() || moved.any { (entry, _) -> stamp <= entry.stamp }) return this
         return copy(assetPlacements = mergeEntries(assetPlacements, moved.map { (entry, order) ->
             entry.copy(order = order, stamp = stamp)
         }))
     }
 
+    internal fun withGroupedAssetMoved(groupId: String?, key: String, offset: Int, stamp: Stamp): Book {
+        val records = assetOrganization.inGroup(groupId)
+        val rows = groupAssetRows(records.map(AssetPlacement::asset)).toMutableList()
+        val index = rows.indexOfFirst { it.key == key }
+        val target = index + offset
+        if (index !in rows.indices || target !in rows.indices || offset == 0) return this
+        if (rows.all { it.assets.size == 1 }) return withAssetMoved(rows[index].assets.single(), offset, stamp)
+        val byRef = records.associateBy(AssetPlacement::asset)
+        val anchors = rows.associate { it.key to byRef.getValue(it.assets.first()).order }
+        val moved = rows.moveBy(index, offset) { anchors.getValue(it.key) }.associate { (row, rank) -> row.key to rank }
+        rows.add(target, rows.removeAt(index))
+        val updates = rows.flatMapIndexed { rowIndex, row ->
+            val rank = moved[row.key] ?: return@flatMapIndexed emptyList()
+            val next = rows.getOrNull(rowIndex + 1)?.let { moved[it.key] ?: anchors.getValue(it.key) }
+            val gap = (next ?: orderAfter(rank)).subtract(rank)
+            // Fractional ranks preserve the order of the lots within the visible portfolio row.
+            val divisions = java.math.BigInteger.ONE.shiftLeft(Integer.SIZE - Integer.numberOfLeadingZeros(row.assets.size))
+            val step = gap.divide(divisions.toBigDecimal())
+            row.assets.mapIndexed { itemIndex, ref ->
+                byRef.getValue(ref).copy(order = rank.add(step.multiply(itemIndex.toBigDecimal())), stamp = stamp)
+            }
+        }
+        if (updates.any { stamp <= byRef.getValue(it.asset).stamp }) return this
+        return copy(assetPlacements = mergeEntries(assetPlacements, updates))
+    }
+
     fun withAssetGroupMoved(id: String, offset: Int, stamp: Stamp): Book {
         val groups = activeAssetGroups
-        val moved = groups.adjacentMove(groups.indexOfFirst { it.id == id }, offset, AssetGroup::order)
+        val moved = groups.moveBy(groups.indexOfFirst { it.id == id }, offset, AssetGroup::order)
         if (moved.isEmpty() || moved.any { (entry, _) -> stamp <= entry.stamp }) return this
         return copy(assetGroups = mergeEntries(assetGroups, moved.map { (entry, order) ->
             entry.copy(order = order, stamp = stamp)
         }))
     }
 
+    fun withPropertyMoved(id: String, offset: Int, stamp: Stamp): Book {
+        val orders = propertyRanks()
+        val moved = orders.moveBy(orders.indexOfFirst { it.id == id }, offset, PropertyOrder::order)
+        if (moved.isEmpty() || moved.any { (record, _) -> stamp <= record.stamp }) return this
+        val stored = propertyOrders.mapTo(hashSetOf(), PropertyOrder::id)
+        val changed = moved.associate { (record, order) -> record.id to order }
+        val updates = orders.filter { it.id in changed || it.id !in stored }
+            .map { record -> changed[record.id]?.let { record.copy(order = it, stamp = stamp) } ?: record }
+        return copy(propertyOrders = mergeEntries(propertyOrders, updates))
+    }
+
     fun nextStamp(device: String): Stamp {
-        val entries = sequenceOf(portfolios, lots, properties, accounts, assetGroups, assetPlacements, sales, splits, cashOperations)
+        val entries = sequenceOf(portfolios, lots, properties, accounts, assetGroups, assetPlacements, sales, splits, cashOperations, propertyCategories, propertyOrders)
             .flatten().map { it.stamp.counter }
         val links = lots.asSequence().mapNotNull { it.quoteLink?.stamp?.counter } +
             sales.asSequence().mapNotNull { it.quoteLink?.stamp?.counter } +
@@ -269,7 +374,10 @@ data class Book(
 
     fun withSavedAccount(account: FinancialAccount): Book {
         require(accounts.none { it.id == account.id && it.deleted }) { "Этот счёт уже удалён" }
-        return copy(accounts = mergeEntries(accounts, listOf(account)))
+        val saved = if (account.opened != null && account.openingPrincipal == null) {
+            account.copy(openingPrincipal = account.balance.amount)
+        } else account
+        return copy(accounts = mergeEntries(accounts, listOf(saved)))
     }
 
     fun withSavedLots(purchases: List<Lot>, stamp: Stamp): Book {
@@ -439,7 +547,14 @@ data class Book(
         mergeTrades(sales, other.sales, Sale::listing, Sale::quoteLink) { sale, listing, link -> sale.copy(listing = listing, quoteLink = link) },
         mergeTrades(splits, other.splits, StockSplit::listing, StockSplit::quoteLink) { split, listing, link -> split.copy(listing = listing, quoteLink = link) },
         mergeEntries(cashOperations, other.cashOperations),
+        mergePropertyCategories(propertyCategories, other.propertyCategories),
+        mergeEntries(propertyOrders, other.propertyOrders),
     )
+}
+
+private fun mergePropertyCategories(first: List<PropertyCategory>, second: List<PropertyCategory>): List<PropertyCategory> {
+    val removed = (first + second).filter { it.deleted }.mapTo(hashSetOf(), PropertyCategory::id)
+    return mergeEntries(first, second).map { if (it.id in removed) it.copy(deleted = true) else it }
 }
 
 private fun mergeAssetGroups(first: List<AssetGroup>, second: List<AssetGroup>): List<AssetGroup> {

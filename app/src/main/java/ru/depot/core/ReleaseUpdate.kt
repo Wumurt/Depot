@@ -8,7 +8,8 @@ import com.google.gson.JsonPrimitive
 import java.io.IOException
 
 private const val REPOSITORY = "Wumurt/depot"
-private const val RELEASES = "https://github.com/$REPOSITORY/releases"
+private const val GITHUB = "https://github.com/"
+private const val RELEASES = "$GITHUB$REPOSITORY/releases"
 private val stableVersion = Regex("(0|[1-9]\\d{0,9})\\.(0|[1-9]\\d{0,9})\\.(0|[1-9]\\d{0,9})")
 
 internal class ReleaseUpdate private constructor(val version: String) {
@@ -49,9 +50,16 @@ internal class GitHubReleases(private val http: Http) {
             val name = asset.text("name") ?: return@any false
             filename.matches(name) && asset.text("state") == "uploaded" &&
                 ((asset.get("size") as? JsonPrimitive)?.asString?.toLongOrNull() ?: 0L) > 0 &&
-                asset.text("browser_download_url") == "$RELEASES/download/$tag/$name"
+                isReleaseDownload(asset.text("browser_download_url"), tag, name)
         }
         return update.takeIf { hasApk }
+    }
+
+    private fun isReleaseDownload(url: String?, tag: String, name: String): Boolean {
+        val path = "/releases/download/$tag/$name"
+        if (url == null || !url.startsWith(GITHUB) || !url.endsWith(path)) return false
+        val repository = url.drop(GITHUB.length).dropLast(path.length)
+        return repository.equals(REPOSITORY, ignoreCase = true)
     }
 
     private fun JsonObject.text(name: String) = (get(name) as? JsonPrimitive)?.takeIf { it.isString }?.asString

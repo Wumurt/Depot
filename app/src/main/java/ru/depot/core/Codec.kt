@@ -13,10 +13,18 @@ object Codec {
     private const val ledgerVersion = 5
     private const val splitsVersion = 6
     private const val brokerVersion = 7
+    private const val propertyCategoriesVersion = 8
+    private const val propertyOrderVersion = 9
+    private const val depositContractVersion = 10
+    private const val cryptoVersion = 11
     const val maxFileSize = 12 * 1024 * 1024
 
     fun encodeBook(book: Book): ByteArray {
         val version = when {
+            book.properties.any { it.crypto != null } -> cryptoVersion
+            book.accounts.any { it.opened != null || it.openingPrincipal != null || it.termInterestOverride != null } -> depositContractVersion
+            book.propertyOrders.isNotEmpty() -> propertyOrderVersion
+            book.propertyCategories.isNotEmpty() || book.properties.any { it.customCategoryId != null } -> propertyCategoriesVersion
             book.cashOperations.isNotEmpty() || book.lots.any { it.time != null || it.sourceFingerprint != null } ||
                 book.sales.any { it.time != null || it.sourceFingerprint != null } -> brokerVersion
             book.splits.isNotEmpty() || book.lots.any { it.manualPriceUnitsDate != null } -> splitsVersion
@@ -44,12 +52,24 @@ object Codec {
             .put("properties", JSONArray(book.properties.sortedBy { it.id }.map {
                 header(it).put("name", it.name).put("category", it.category.name)
                     .put("value", money(it.value)).put("debt", it.debt?.let(::money))
-                    .put("acquired", it.acquired?.toString()).put("note", it.note)
+                    .put("acquired", it.acquired?.toString()).put("note", it.note).put("customCategory", it.customCategoryId)
+                    .put("crypto", it.crypto?.let(::crypto))
             })).apply {
+                if (version >= propertyOrderVersion) {
+                    put("propertyOrders", JSONArray(book.propertyOrders.sortedBy { it.id }.map {
+                        header(it).put("order", it.order.toPlainString())
+                    }))
+                }
+                if (version >= propertyCategoriesVersion) {
+                    put("propertyCategories", JSONArray(book.propertyCategories.sortedBy { it.id }.map { header(it).put("name", it.name) }))
+                }
                 if (version >= accountsVersion) put("accounts", JSONArray(book.accounts.sortedBy { it.id }.map {
                     header(it).put("name", it.name).put("type", it.type.name).put("balance", money(it.balance))
                         .put("rate", it.annualRate?.toString()).put("maturity", it.maturity?.toString())
                         .put("capitalization", it.capitalization.name.takeIf { _ -> it.capitalization != Capitalization.NONE })
+                        .put("opened", it.opened?.toString())
+                        .put("openingPrincipal", it.openingPrincipal?.toPlainString())
+                        .put("termInterestOverride", it.termInterestOverride?.toPlainString())
                 }))
                 if (version >= assetGroupsVersion) {
                     put("assetGroups", JSONArray(book.assetGroups.sortedBy { it.id }.map {
@@ -88,7 +108,7 @@ object Codec {
         require(bytes.size <= maxFileSize)
         val json = JSONObject(bytes.decodeToString())
         val version = json.getInt("version")
-        require(version in legacyVersion..brokerVersion) { "Обновите приложение, чтобы открыть эту версию книги активов" }
+        require(version in legacyVersion..cryptoVersion) { "Обновите приложение, чтобы открыть эту версию книги активов" }
         return Book(
             json.getJSONArray("portfolios").decode { Portfolio(id(), getString("name"), stamp(), deleted()) },
             json.getJSONArray("lots").decode {
@@ -104,14 +124,19 @@ object Codec {
             json.getJSONArray("properties").decode {
                 Property(id(), getString("name"), Category.valueOf(getString("category")),
                     money(getJSONObject("value")), optJSONObject("debt")?.let(::money),
-                    day("acquired"), optString("note"), stamp(), deleted())
+                    day("acquired"), optString("note"), stamp(), deleted(),
+                    if (version >= propertyCategoriesVersion) optString("customCategory").takeIf(String::isNotBlank) else null,
+                    if (version >= cryptoVersion) optJSONObject("crypto")?.let(::crypto) else null)
             },
             if (version == legacyVersion) emptyList() else json.getJSONArray("accounts").decode {
                 FinancialAccount(id(), getString("name"), AccountType.valueOf(getString("type")),
                     money(getJSONObject("balance")), optString("rate").takeIf { it.isNotEmpty() }?.toBigDecimal(),
                     day("maturity"), stamp(), deleted(),
                     if (version >= ledgerVersion && has("capitalization")) Capitalization.valueOf(getString("capitalization"))
-                    else Capitalization.NONE)
+                    else Capitalization.NONE,
+                    opened = if (version >= depositContractVersion) day("opened") else null,
+                    openingPrincipal = if (version >= depositContractVersion) optionalAmount("openingPrincipal") else null,
+                    termInterestOverride = if (version >= depositContractVersion) optionalAmount("termInterestOverride") else null)
             },
             if (version < assetGroupsVersion) emptyList() else json.getJSONArray("assetGroups").decode {
                 AssetGroup(id(), getString("name"), order(), stamp(), deleted())
@@ -134,6 +159,12 @@ object Codec {
             if (version < brokerVersion) emptyList() else json.getJSONArray("cashOperations").decode {
                 CashOperation(id(), getString("portfolio"), LocalDate.parse(getString("date")), CashKind.valueOf(getString("kind")),
                     money(getJSONObject("money")), optJSONObject("listing")?.let(::listing), time(), stamp(), deleted(), sourceFingerprint())
+            },
+            if (version < propertyCategoriesVersion) emptyList() else json.getJSONArray("propertyCategories").decode {
+                PropertyCategory(id(), getString("name"), stamp(), deleted())
+            },
+            if (version < propertyOrderVersion) emptyList() else json.getJSONArray("propertyOrders").decode {
+                PropertyOrder(id(), order(), stamp())
             },
         )
     }
@@ -173,9 +204,19 @@ object Codec {
         require(!text.contains('e', ignoreCase = true))
         text.toBigDecimal()
     }
+    private fun JSONObject.optionalAmount(key: String) = optString(key).takeIf(String::isNotBlank)?.toBigDecimal()
     private fun JSONObject.day(key: String) = optString(key).takeIf { it.isNotBlank() }?.let(LocalDate::parse)
     private fun JSONObject.time() = optString("time").takeIf { it.isNotBlank() }?.let(LocalTime::parse)
     private fun JSONObject.sourceFingerprint() = optString("sourceFingerprint").takeIf { it.isNotBlank() }
+
+    private fun crypto(value: CryptoHolding) = JSONObject().put("symbol", value.symbol)
+        .put("quantity", value.quantity.toPlainString()).put("unitPrice", money(value.unitPrice))
+        .put("pricedOn", value.pricedOn?.toString()).put("storage", value.storage)
+
+    private fun crypto(json: JSONObject) = with(json) {
+        CryptoHolding(getString("symbol"), getString("quantity").toBigDecimal(),
+            money(getJSONObject("unitPrice")), day("pricedOn"), optString("storage"))
+    }
 
     private fun money(value: Money) = JSONObject().put("amount", value.amount.toString())
         .put("currency", value.currency.name)

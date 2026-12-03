@@ -22,6 +22,8 @@ data class Settings(
     val cloud: CloudConfig? = null,
     val syncedAt: Long = 0,
     val theme: ThemeMode = ThemeMode.SYSTEM,
+    val orderControl: OrderControl = OrderControl.BUTTONS,
+    val propertySort: PropertySort = PropertySort.NAME_ASC,
 )
 
 internal class DeviceVault(context: Context) {
@@ -52,6 +54,8 @@ internal class DeviceVault(context: Context) {
             cloud = cloud,
             syncedAt = source.optLong("synced"),
             theme = ThemeMode.fromStored(source.optString("theme")),
+            orderControl = OrderControl.fromStored(source.optString("orderControl")),
+            propertySort = PropertySort.fromStored(source.optString("propertySort")),
         )
     }
 
@@ -63,7 +67,8 @@ internal class DeviceVault(context: Context) {
         val data = JSONObject().put("currency", value.currency.name)
             .put("key", value.marketKey.takeIf { it.isNotBlank() }?.let(SecretBox::seal))
             .put("cloud", cloud).put("synced", value.syncedAt)
-            .put("theme", value.theme.name).toString().encodeToByteArray()
+            .put("theme", value.theme.name).put("orderControl", value.orderControl.name)
+            .put("propertySort", value.propertySort.name).toString().encodeToByteArray()
         save(prefsFile, data)
     }
 
