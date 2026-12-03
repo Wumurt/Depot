@@ -1,0 +1,27 @@
+{
+  "day": "2026-10-30",
+  "updated": 1793376000000,
+  "rates": {"USD": "82.40", "EUR": "94.25"},
+  "quotes": {
+    "MOEX:TQBR:GAZP:RUB:RU0007661625:shares": {"money": {"amount": "132.70", "currency": "RUB"}, "day": "2026-10-30", "close": true},
+    "MOEX:TQBR:GMKN:RUB:RU0007288411:shares": {"money": {"amount": "133.20", "currency": "RUB"}, "day": "2026-10-30", "close": true},
+    "MOEX:TQBR:LKOH:RUB:RU0009024277:shares": {"money": {"amount": "6480", "currency": "RUB"}, "day": "2026-10-30", "close": true},
+    "MOEX:TQBR:NVTK:RUB:RU000A0DKVS5:shares": {"money": {"amount": "1148", "currency": "RUB"}, "day": "2026-10-30", "close": true},
+    "MOEX:TQBR:OZON:RUB:RU000A10CW95:shares": {"money": {"amount": "4680", "currency": "RUB"}, "day": "2026-10-30", "close": true},
+    "MOEX:TQBR:SBER:RUB:RU0009029540:shares": {"money": {"amount": "315.80", "currency": "RUB"}, "day": "2026-10-30", "close": true},
+    "MOEX:TQBR:T:RUB:RU000A107UL4:shares": {"money": {"amount": "3650", "currency": "RUB"}, "day": "2026-10-30", "close": true},
+    "MOEX:TQBR:TATN:RUB:RU0009033591:shares": {"money": {"amount": "648", "currency": "RUB"}, "day": "2026-10-30", "close": true},
+    "MOEX:TQBR:X5:RUB:RU000A108X38:shares": {"money": {"amount": "3075", "currency": "RUB"}, "day": "2026-10-30", "close": true},
+    "MOEX:TQBR:YDEX:RUB:RU000A107T19:shares": {"money": {"amount": "4350", "currency": "RUB"}, "day": "2026-10-30", "close": true},
+    "TWELVE:XNGS:AAPL:USD:US0378331005:": {"money": {"amount": "245.50", "currency": "USD"}, "day": "2026-10-30", "close": true},
+    "TWELVE:XNGS:AMZN:USD:US0231351067:": {"money": {"amount": "218.00", "currency": "USD"}, "day": "2026-10-30", "close": true},
+    "TWELVE:XNGS:AVGO:USD:US11135F1012:": {"money": {"amount": "312.70", "currency": "USD"}, "day": "2026-10-30", "close": true},
+    "TWELVE:XNGS:GOOG:USD:US02079K1079:": {"money": {"amount": "268.19", "currency": "USD"}, "day": "2026-10-30", "close": true},
+    "TWELVE:XNGS:GOOGL:USD:US02079K3059:": {"money": {"amount": "265.40", "currency": "USD"}, "day": "2026-10-30", "close": true},
+    "TWELVE:XNGS:META:USD:US30303M1027:": {"money": {"amount": "635.60", "currency": "USD"}, "day": "2026-10-30", "close": true},
+    "TWELVE:XNGS:MSFT:USD:US5949181045:": {"money": {"amount": "475.20", "currency": "USD"}, "day": "2026-10-30", "close": true},
+    "TWELVE:XNGS:NVDA:USD:US67066G1040:": {"money": {"amount": "178.40", "currency": "USD"}, "day": "2026-10-30", "close": true},
+    "TWELVE:XNGS:TSLA:USD:US88160R1014:": {"money": {"amount": "371.50", "currency": "USD"}, "day": "2026-10-30", "close": true},
+    "TWELVE:XNYS:LLY:USD:US5324571083:": {"money": {"amount": "895.10", "currency": "USD"}, "day": "2026-10-30", "close": true}
+  }
+}

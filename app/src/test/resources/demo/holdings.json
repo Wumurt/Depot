@@ -1,0 +1,97 @@
+{
+  "version": 7,
+  "portfolios": [
+    {"id": "demo-moex", "counter": 1, "device": "depot-demo", "name": "Мосбиржа · топ-10"},
+    {"id": "demo-sp500", "counter": 1, "device": "depot-demo", "name": "S&P 500 · топ-10"}
+  ],
+  "lots": [
+    {"id": "demo-moex-lkoh", "counter": 1, "device": "depot-demo", "portfolio": "demo-moex", "listing": {"symbol": "LKOH", "name": "Лукойл", "isin": "RU0009024277", "currency": "RUB", "feed": "MOEX", "board": "TQBR", "category": "STOCK", "market": "shares"}, "quantity": "72", "price": {"amount": "6012", "currency": "RUB"}, "fee": "58.00", "purchased": "2026-02-11"},
+    {"id": "demo-moex-sber", "counter": 1, "device": "depot-demo", "portfolio": "demo-moex", "listing": {"symbol": "SBER", "name": "Сбербанк", "isin": "RU0009029540", "currency": "RUB", "feed": "MOEX", "board": "TQBR", "category": "STOCK", "market": "shares"}, "quantity": "1300", "price": {"amount": "279.10", "currency": "RUB"}, "fee": "58.00", "purchased": "2026-03-19"},
+    {"id": "demo-moex-gazp", "counter": 1, "device": "depot-demo", "portfolio": "demo-moex", "listing": {"symbol": "GAZP", "name": "Газпром", "isin": "RU0007661625", "currency": "RUB", "feed": "MOEX", "board": "TQBR", "category": "STOCK", "market": "shares"}, "quantity": "2100", "price": {"amount": "140.25", "currency": "RUB"}, "fee": "58.00", "purchased": "2026-03-26"},
+    {"id": "demo-moex-ydex", "counter": 1, "device": "depot-demo", "portfolio": "demo-moex", "listing": {"symbol": "YDEX", "name": "Яндекс", "isin": "RU000A107T19", "currency": "RUB", "feed": "MOEX", "board": "TQBR", "category": "STOCK", "market": "shares"}, "quantity": "76", "price": {"amount": "3620", "currency": "RUB"}, "fee": "58.00", "purchased": "2026-04-15"},
+    {"id": "demo-moex-tatn", "counter": 1, "device": "depot-demo", "portfolio": "demo-moex", "listing": {"symbol": "TATN", "name": "Татнефть", "isin": "RU0009033591", "currency": "RUB", "feed": "MOEX", "board": "TQBR", "category": "STOCK", "market": "shares"}, "quantity": "420", "price": {"amount": "580", "currency": "RUB"}, "fee": "58.00", "purchased": "2026-05-21"},
+    {"id": "demo-moex-t", "counter": 1, "device": "depot-demo", "portfolio": "demo-moex", "listing": {"symbol": "T", "name": "Т-Технологии", "isin": "RU000A107UL4", "currency": "RUB", "feed": "MOEX", "board": "TQBR", "category": "STOCK", "market": "shares"}, "quantity": "63", "price": {"amount": "2865", "currency": "RUB"}, "fee": "58.00", "purchased": "2026-06-02"},
+    {"id": "demo-moex-nvtk", "counter": 1, "device": "depot-demo", "portfolio": "demo-moex", "listing": {"symbol": "NVTK", "name": "Новатэк", "isin": "RU000A0DKVS5", "currency": "RUB", "feed": "MOEX", "board": "TQBR", "category": "STOCK", "market": "shares"}, "quantity": "165", "price": {"amount": "1085", "currency": "RUB"}, "fee": "58.00", "purchased": "2026-05-29"},
+    {"id": "demo-moex-gmkn", "counter": 1, "device": "depot-demo", "portfolio": "demo-moex", "listing": {"symbol": "GMKN", "name": "Норникель", "isin": "RU0007288411", "currency": "RUB", "feed": "MOEX", "board": "TQBR", "category": "STOCK", "market": "shares"}, "quantity": "1400", "price": {"amount": "122.50", "currency": "RUB"}, "fee": "58.00", "purchased": "2026-03-04"},
+    {"id": "demo-moex-ozon", "counter": 1, "device": "depot-demo", "portfolio": "demo-moex", "listing": {"symbol": "OZON", "name": "Ozon", "isin": "RU000A10CW95", "currency": "RUB", "feed": "MOEX", "board": "TQBR", "category": "STOCK", "market": "shares"}, "quantity": "30", "price": {"amount": "3890", "currency": "RUB"}, "fee": "58.00", "purchased": "2026-07-14"},
+    {"id": "demo-moex-x5", "counter": 1, "device": "depot-demo", "portfolio": "demo-moex", "listing": {"symbol": "X5", "name": "X5", "isin": "RU000A108X38", "currency": "RUB", "feed": "MOEX", "board": "TQBR", "category": "STOCK", "market": "shares"}, "quantity": "62", "price": {"amount": "2967", "currency": "RUB"}, "fee": "58.00", "purchased": "2026-08-13"},
+    {"id": "demo-sp500-aapl", "counter": 1, "device": "depot-demo", "portfolio": "demo-sp500", "listing": {"symbol": "AAPL", "name": "Apple", "isin": "US0378331005", "currency": "USD", "feed": "TWELVE", "board": "XNGS", "category": "STOCK", "market": ""}, "quantity": "20", "price": {"amount": "228.20", "currency": "USD"}, "fee": "1.15", "purchased": "2026-02-11"},
+    {"id": "demo-sp500-nvda", "counter": 1, "device": "depot-demo", "portfolio": "demo-sp500", "listing": {"symbol": "NVDA", "name": "NVIDIA", "isin": "US67066G1040", "currency": "USD", "feed": "TWELVE", "board": "XNGS", "category": "STOCK", "market": ""}, "quantity": "30", "price": {"amount": "142.10", "currency": "USD"}, "fee": "1.15", "purchased": "2026-03-19"},
+    {"id": "demo-sp500-msft", "counter": 1, "device": "depot-demo", "portfolio": "demo-sp500", "listing": {"symbol": "MSFT", "name": "Microsoft", "isin": "US5949181045", "currency": "USD", "feed": "TWELVE", "board": "XNGS", "category": "STOCK", "market": ""}, "quantity": "11", "price": {"amount": "438.00", "currency": "USD"}, "fee": "1.15", "purchased": "2026-03-26"},
+    {"id": "demo-sp500-amzn", "counter": 1, "device": "depot-demo", "portfolio": "demo-sp500", "listing": {"symbol": "AMZN", "name": "Amazon", "isin": "US0231351067", "currency": "USD", "feed": "TWELVE", "board": "XNGS", "category": "STOCK", "market": ""}, "quantity": "13", "price": {"amount": "202.60", "currency": "USD"}, "fee": "1.15", "purchased": "2026-04-15"},
+    {"id": "demo-sp500-googl", "counter": 1, "device": "depot-demo", "portfolio": "demo-sp500", "listing": {"symbol": "GOOGL", "name": "Alphabet · класс A", "isin": "US02079K3059", "currency": "USD", "feed": "TWELVE", "board": "XNGS", "category": "STOCK", "market": ""}, "quantity": "9", "price": {"amount": "214.05", "currency": "USD"}, "fee": "1.15", "purchased": "2026-05-21"},
+    {"id": "demo-sp500-avgo", "counter": 1, "device": "depot-demo", "portfolio": "demo-sp500", "listing": {"symbol": "AVGO", "name": "Broadcom", "isin": "US11135F1012", "currency": "USD", "feed": "TWELVE", "board": "XNGS", "category": "STOCK", "market": ""}, "quantity": "7", "price": {"amount": "281.40", "currency": "USD"}, "fee": "1.15", "purchased": "2026-06-02"},
+    {"id": "demo-sp500-meta", "counter": 1, "device": "depot-demo", "portfolio": "demo-sp500", "listing": {"symbol": "META", "name": "Meta Platforms", "isin": "US30303M1027", "currency": "USD", "feed": "TWELVE", "board": "XNGS", "category": "STOCK", "market": ""}, "quantity": "4", "price": {"amount": "659.00", "currency": "USD"}, "fee": "1.15", "purchased": "2026-05-29"},
+    {"id": "demo-sp500-goog", "counter": 1, "device": "depot-demo", "portfolio": "demo-sp500", "listing": {"symbol": "GOOG", "name": "Alphabet · класс C", "isin": "US02079K1079", "currency": "USD", "feed": "TWELVE", "board": "XNGS", "category": "STOCK", "market": ""}, "quantity": "5", "price": {"amount": "254.30", "currency": "USD"}, "fee": "1.15", "purchased": "2026-03-04"},
+    {"id": "demo-sp500-lly", "counter": 1, "device": "depot-demo", "portfolio": "demo-sp500", "listing": {"symbol": "LLY", "name": "Eli Lilly", "isin": "US5324571083", "currency": "USD", "feed": "TWELVE", "board": "XNYS", "category": "STOCK", "market": ""}, "quantity": "2", "price": {"amount": "817.00", "currency": "USD"}, "fee": "1.15", "purchased": "2026-07-14"},
+    {"id": "demo-sp500-tsla", "counter": 1, "device": "depot-demo", "portfolio": "demo-sp500", "listing": {"symbol": "TSLA", "name": "Tesla", "isin": "US88160R1014", "currency": "USD", "feed": "TWELVE", "board": "XNGS", "category": "STOCK", "market": ""}, "quantity": "5", "price": {"amount": "322.80", "currency": "USD"}, "fee": "1.15", "purchased": "2026-08-13"}
+  ],
+  "sales": [
+    {"id": "demo-moex-sber-sale", "counter": 1, "device": "depot-demo", "portfolio": "demo-moex", "listing": {"symbol": "SBER", "name": "Сбербанк", "isin": "RU0009029540", "currency": "RUB", "feed": "MOEX", "board": "TQBR", "category": "STOCK", "market": "shares"}, "quantity": "50", "price": {"amount": "312.10", "currency": "RUB"}, "fee": "12.50", "date": "2026-10-15", "time": "11:45"},
+    {"id": "demo-sp500-aapl-sale", "counter": 1, "device": "depot-demo", "portfolio": "demo-sp500", "listing": {"symbol": "AAPL", "name": "Apple", "isin": "US0378331005", "currency": "USD", "feed": "TWELVE", "board": "XNGS", "category": "STOCK", "market": ""}, "quantity": "1", "price": {"amount": "240.20", "currency": "USD"}, "fee": "1.15", "date": "2026-10-15", "time": "11:45"}
+  ],
+  "properties": [
+    {"id": "demo-home-presnya", "counter": 1, "device": "depot-demo", "name": "Квартира · Пресня", "category": "HOME", "value": {"amount": "18450000", "currency": "RUB"}, "acquired": "2020-06-15", "note": "Москва, куплена за собственные средства"},
+    {"id": "demo-home-ramenki", "counter": 1, "device": "depot-demo", "name": "Квартира · Раменки", "category": "HOME", "value": {"amount": "23750000", "currency": "RUB"}, "acquired": "2023-08-24", "debt": {"amount": "6840000", "currency": "RUB"}, "note": "Москва, остаток ипотеки"},
+    {"id": "demo-parking", "counter": 1, "device": "depot-demo", "name": "Машино-место", "category": "HOME", "value": {"amount": "2450000", "currency": "RUB"}, "acquired": "2025-11-18", "debt": {"amount": "640000", "currency": "RUB"}, "note": "Москва, остаток рассрочки"},
+    {"id": "demo-car", "counter": 1, "device": "depot-demo", "name": "Volvo XC60", "category": "CAR", "value": {"amount": "3750000", "currency": "RUB"}, "acquired": "2024-09-11"},
+    {"id": "demo-btc", "counter": 1, "device": "depot-demo", "name": "Bitcoin · 0,18 BTC", "category": "OTHER", "value": {"amount": "1345000", "currency": "RUB"}, "acquired": "2025-02-09", "note": "Ручная оценка криптоактива"},
+    {"id": "demo-eth", "counter": 1, "device": "depot-demo", "name": "Ethereum · 2,4 ETH", "category": "OTHER", "value": {"amount": "5960", "currency": "USD"}, "acquired": "2025-06-18", "note": "Ручная оценка криптоактива"},
+    {"id": "demo-cash-rub", "counter": 1, "device": "depot-demo", "name": "Резерв в рублях", "category": "CASH", "value": {"amount": "480000", "currency": "RUB"}, "acquired": "2025-07-03"},
+    {"id": "demo-cash-eur", "counter": 1, "device": "depot-demo", "name": "Счёт в евро", "category": "CASH", "value": {"amount": "2800", "currency": "EUR"}, "acquired": "2025-09-19"},
+    {"id": "demo-cash-usd", "counter": 1, "device": "depot-demo", "name": "Счёт в долларах", "category": "CASH", "value": {"amount": "4350", "currency": "USD"}, "acquired": "2025-09-19"}
+  ],
+  "accounts": [
+    {"id": "demo-deposit-rub", "counter": 1, "device": "depot-demo", "name": "Вклад «Резерв»", "type": "DEPOSIT", "balance": {"amount": "1250000", "currency": "RUB"}, "rate": "14.8", "maturity": "2027-11-30", "capitalization": "MONTHLY"},
+    {"id": "demo-deposit-usd", "counter": 1, "device": "depot-demo", "name": "Долларовый вклад", "type": "DEPOSIT", "balance": {"amount": "9600", "currency": "USD"}, "rate": "3.2", "maturity": "2027-09-15"},
+    {"id": "demo-deposit-eur", "counter": 1, "device": "depot-demo", "name": "Вклад в евро", "type": "DEPOSIT", "balance": {"amount": "3800", "currency": "EUR"}, "rate": "2.4", "maturity": "2027-08-20"},
+    {"id": "demo-loan-given", "counter": 1, "device": "depot-demo", "name": "Выданный заём", "type": "LOAN_GIVEN", "balance": {"amount": "470000", "currency": "RUB"}, "rate": "8.5", "maturity": "2027-06-01"},
+    {"id": "demo-credit", "counter": 1, "device": "depot-demo", "name": "Потребительский кредит", "type": "CREDIT", "balance": {"amount": "285000", "currency": "RUB"}, "rate": "16.9", "maturity": "2027-10-12"}
+  ],
+  "assetGroups": [
+    {"id": "demo-group-real-estate", "counter": 1, "device": "depot-demo", "name": "Недвижимость", "order": "1"},
+    {"id": "demo-group-equities", "counter": 1, "device": "depot-demo", "name": "Биржевые инвестиции", "order": "2"},
+    {"id": "demo-group-reserves", "counter": 1, "device": "depot-demo", "name": "Резерв и сбережения", "order": "3"},
+    {"id": "demo-group-alternatives", "counter": 1, "device": "depot-demo", "name": "Криптоактивы", "order": "4"}
+  ],
+  "assetPlacements": [
+    {"id": "demo-home-presnya", "counter": 1, "device": "depot-demo", "kind": "PROPERTY", "group": "demo-group-real-estate", "order": "1"},
+    {"id": "demo-home-ramenki", "counter": 1, "device": "depot-demo", "kind": "PROPERTY", "group": "demo-group-real-estate", "order": "2"},
+    {"id": "demo-parking", "counter": 1, "device": "depot-demo", "kind": "PROPERTY", "group": "demo-group-real-estate", "order": "3"},
+    {"id": "demo-moex-lkoh", "counter": 1, "device": "depot-demo", "kind": "LOT", "group": "demo-group-equities", "order": "1"},
+    {"id": "demo-moex-sber", "counter": 1, "device": "depot-demo", "kind": "LOT", "group": "demo-group-equities", "order": "2"},
+    {"id": "demo-moex-gazp", "counter": 1, "device": "depot-demo", "kind": "LOT", "group": "demo-group-equities", "order": "3"},
+    {"id": "demo-moex-ydex", "counter": 1, "device": "depot-demo", "kind": "LOT", "group": "demo-group-equities", "order": "4"},
+    {"id": "demo-moex-tatn", "counter": 1, "device": "depot-demo", "kind": "LOT", "group": "demo-group-equities", "order": "5"},
+    {"id": "demo-moex-t", "counter": 1, "device": "depot-demo", "kind": "LOT", "group": "demo-group-equities", "order": "6"},
+    {"id": "demo-moex-nvtk", "counter": 1, "device": "depot-demo", "kind": "LOT", "group": "demo-group-equities", "order": "7"},
+    {"id": "demo-moex-gmkn", "counter": 1, "device": "depot-demo", "kind": "LOT", "group": "demo-group-equities", "order": "8"},
+    {"id": "demo-moex-ozon", "counter": 1, "device": "depot-demo", "kind": "LOT", "group": "demo-group-equities", "order": "9"},
+    {"id": "demo-moex-x5", "counter": 1, "device": "depot-demo", "kind": "LOT", "group": "demo-group-equities", "order": "10"},
+    {"id": "demo-sp500-aapl", "counter": 1, "device": "depot-demo", "kind": "LOT", "group": "demo-group-equities", "order": "11"},
+    {"id": "demo-sp500-nvda", "counter": 1, "device": "depot-demo", "kind": "LOT", "group": "demo-group-equities", "order": "12"},
+    {"id": "demo-sp500-msft", "counter": 1, "device": "depot-demo", "kind": "LOT", "group": "demo-group-equities", "order": "13"},
+    {"id": "demo-sp500-amzn", "counter": 1, "device": "depot-demo", "kind": "LOT", "group": "demo-group-equities", "order": "14"},
+    {"id": "demo-sp500-googl", "counter": 1, "device": "depot-demo", "kind": "LOT", "group": "demo-group-equities", "order": "15"},
+    {"id": "demo-sp500-avgo", "counter": 1, "device": "depot-demo", "kind": "LOT", "group": "demo-group-equities", "order": "16"},
+    {"id": "demo-sp500-meta", "counter": 1, "device": "depot-demo", "kind": "LOT", "group": "demo-group-equities", "order": "17"},
+    {"id": "demo-sp500-goog", "counter": 1, "device": "depot-demo", "kind": "LOT", "group": "demo-group-equities", "order": "18"},
+    {"id": "demo-sp500-lly", "counter": 1, "device": "depot-demo", "kind": "LOT", "group": "demo-group-equities", "order": "19"},
+    {"id": "demo-sp500-tsla", "counter": 1, "device": "depot-demo", "kind": "LOT", "group": "demo-group-equities", "order": "20"},
+    {"id": "demo-cash-rub", "counter": 1, "device": "depot-demo", "kind": "PROPERTY", "group": "demo-group-reserves", "order": "1"},
+    {"id": "demo-cash-eur", "counter": 1, "device": "depot-demo", "kind": "PROPERTY", "group": "demo-group-reserves", "order": "2"},
+    {"id": "demo-cash-usd", "counter": 1, "device": "depot-demo", "kind": "PROPERTY", "group": "demo-group-reserves", "order": "3"},
+    {"id": "demo-deposit-rub", "counter": 1, "device": "depot-demo", "kind": "ACCOUNT", "group": "demo-group-reserves", "order": "4"},
+    {"id": "demo-deposit-usd", "counter": 1, "device": "depot-demo", "kind": "ACCOUNT", "group": "demo-group-reserves", "order": "5"},
+    {"id": "demo-deposit-eur", "counter": 1, "device": "depot-demo", "kind": "ACCOUNT", "group": "demo-group-reserves", "order": "6"},
+    {"id": "demo-loan-given", "counter": 1, "device": "depot-demo", "kind": "ACCOUNT", "group": "demo-group-reserves", "order": "7"},
+    {"id": "demo-btc", "counter": 1, "device": "depot-demo", "kind": "PROPERTY", "group": "demo-group-alternatives", "order": "1"},
+    {"id": "demo-eth", "counter": 1, "device": "depot-demo", "kind": "PROPERTY", "group": "demo-group-alternatives", "order": "2"}
+  ],
+  "splits": [],
+  "cashOperations": [
+    {"id": "demo-moex-sber-dividend", "counter": 1, "device": "depot-demo", "portfolio": "demo-moex", "listing": {"symbol": "SBER", "name": "Сбербанк", "isin": "RU0009029540", "currency": "RUB", "feed": "MOEX", "board": "TQBR", "category": "STOCK", "market": "shares"}, "kind": "DIVIDEND", "money": {"amount": "42500.00", "currency": "RUB"}, "date": "2026-09-11"},
+    {"id": "demo-sp500-msft-dividend", "counter": 1, "device": "depot-demo", "portfolio": "demo-sp500", "listing": {"symbol": "MSFT", "name": "Microsoft", "isin": "US5949181045", "currency": "USD", "feed": "TWELVE", "board": "XNGS", "category": "STOCK", "market": ""}, "kind": "DIVIDEND", "money": {"amount": "9.13", "currency": "USD"}, "date": "2026-09-11"},
+    {"id": "demo-sp500-service-fee", "counter": 1, "device": "depot-demo", "portfolio": "demo-sp500", "kind": "FEE", "money": {"amount": "3.00", "currency": "USD"}, "date": "2026-10-01"}
+  ]
+}

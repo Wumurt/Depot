@@ -19,4 +19,4 @@ suites=()
 for source in "${tests[@]}"; do
     suites+=("ru.depot.$(basename "$source" .kt)")
 done
-java -Djava.io.tmpdir="$work" -cp "$work/tests.jar:$json:$gson:$junit:$stdlib" LocalTestsKt "${suites[@]}"
+java -Djava.io.tmpdir="$work" -cp "$work/tests.jar:app/src/test/resources:$json:$gson:$junit:$stdlib" LocalTestsKt "${suites[@]}"
