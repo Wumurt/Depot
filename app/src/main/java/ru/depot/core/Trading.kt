@@ -24,7 +24,7 @@ data class Sale(
 ) : Entry {
     init {
         require(id.isNotBlank() && portfolioId.isNotBlank())
-        require(quantity.signum() > 0 && quantity.precision() <= 20 && quantity.scale() in -10..12)
+        require(listing.validTradeQuantity(quantity)) { "Проверьте количество" }
         require(fee.signum() >= 0 && fee.precision() <= 20 && fee.scale() in -10..12)
         require(unitPrice.currency == listing.currency)
     }
@@ -89,6 +89,7 @@ internal class Trading(
         quoteAliases[portfolioId to listing.key] ?: baseInstrumentKey(portfolioId, listing)
 
     private fun baseInstrumentKey(portfolioId: String, listing: Listing): String {
+        if (listing.category == Category.CRYPTO) return "crypto:${listing.currency}:${listing.symbol}"
         val route = listing.route()
         val candidates = knownIsins[portfolioId to route].orEmpty()
         val isin = listing.normalizedIsin().ifEmpty { candidates.singleOrNull().orEmpty() }

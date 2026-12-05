@@ -24,8 +24,8 @@ enum class Tab(val title: String, val icon: IconId) {
 }
 
 enum class Page {
-    TABS, ADD, PORTFOLIO, PORTFOLIO_FORM, PROPERTY_FORM, CRYPTO_FORM, ACCOUNT_FORM, LOT_FORM, LOT_BATCH, LOT_IMPORT, BROKER_IMPORT,
-    SETTINGS, CLOUD, KEY, CURRENCY, PROPERTY_CATEGORIES, PROPERTY_CATEGORY_FORM, ASSET_GROUPS, ASSET_GROUP, ASSET_GROUP_FORM, ASSET_GROUP_ADD,
+    TABS, ADD, PORTFOLIO, PORTFOLIO_FORM, PROPERTY_FORM, ACCOUNT_FORM, LOT_FORM, LOT_BATCH, LOT_IMPORT, BROKER_IMPORT,
+    SETTINGS, CLOUD, GOOGLE_DRIVE, KEY, CURRENCY, PROPERTY_CATEGORIES, PROPERTY_CATEGORY_FORM, ASSET_GROUPS, ASSET_GROUP, ASSET_GROUP_FORM, ASSET_GROUP_ADD,
     HOLDING, OPERATIONS, SALE_FORM, SPLITS, ANALYTICS, DEBT_DETAILS, QUOTE_ISSUES, PURCHASE_COSTS,
 }
 
@@ -67,6 +67,8 @@ class DepotViewModel(app: Application, private val savedState: SavedStateHandle)
     internal var brokerReportError by mutableStateOf<String?>(null)
         private set
 
+    internal var drivePhrase by mutableStateOf("")
+
     private var foreground: Job? = null
     private var priceJob: Job? = null
 
@@ -101,6 +103,7 @@ class DepotViewModel(app: Application, private val savedState: SavedStateHandle)
     }
 
     fun switch(tab: Tab) {
+        drivePhrase = ""
         clearPortfolioImport()
         this.tab = tab
         history.clear()
@@ -113,6 +116,7 @@ class DepotViewModel(app: Application, private val savedState: SavedStateHandle)
     }
 
     fun replace(page: Page, id: String? = null, portfolio: String? = null, addLot: Boolean = false, security: String? = null) {
+        if (route.page == Page.GOOGLE_DRIVE && page != Page.GOOGLE_DRIVE) drivePhrase = ""
         if (page.isFileImport || route.page.isFileImport) clearPortfolioImport()
         route = Route(page, id, portfolio, addLot, security)
         if (page.isFileImport) {
@@ -125,6 +129,7 @@ class DepotViewModel(app: Application, private val savedState: SavedStateHandle)
     }
 
     fun back() {
+        if (route.page == Page.GOOGLE_DRIVE) drivePhrase = ""
         if (route.page.isFileImport) clearPortfolioImport()
         val previous = history.removeLastOrNull() ?: Route()
         route = if (previous.page == Page.HOLDING && data.value.book.tradeReport(previous.portfolio).openLots.none {
@@ -375,8 +380,13 @@ class DepotViewModel(app: Application, private val savedState: SavedStateHandle)
         if (config != null) depot.scheduleSync()
     }
 
+    internal fun connectDrive(config: GoogleDriveConfig, token: String) = action("Google Диск подключён") {
+        repo.connectDrive(config, token)
+        back()
+    }
+
     fun sync() = action("Облако синхронизировано") {
-        check(repo.sync()) { "Сначала настройте WebDAV" }
+        check(repo.sync()) { "Сначала подключите облако в настройках" }
     }
 
     fun export(uri: Uri) = action("Резервная копия сохранена") { repo.export(uri) }

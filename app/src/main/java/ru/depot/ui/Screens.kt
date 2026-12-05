@@ -133,10 +133,8 @@ private fun DepotContent(data: DepotData, model: DepotViewModel) {
                         Page.PROPERTY_FORM -> {
                             val property = data.book.activeProperties.find { it.id == route.id }
                             if (route.id != null && property == null) Copy("Имущество недоступно", 20, bold = true)
-                            else if (property?.crypto != null) CryptoForm(property, data.settings.currency, model)
                             else PropertyForm(property, data.book, data.settings.currency, model)
                         }
-                        Page.CRYPTO_FORM -> CryptoForm(null, data.settings.currency, model)
                         Page.ACCOUNT_FORM -> {
                             val account = data.book.activeAccounts.find { it.id == route.id }
                             if (route.id != null && account == null) Copy("Счёт недоступен", 20, bold = true)
@@ -162,7 +160,8 @@ private fun DepotContent(data: DepotData, model: DepotViewModel) {
                             if (route.id != null && category == null) Copy("Категория недоступна", 20, bold = true)
                             else PropertyCategoryForm(category, model)
                         }
-                        Page.CLOUD -> CloudForm(data.settings.cloud, model)
+                        Page.CLOUD -> CloudForm(data.settings.cloud as? CloudConfig, model)
+                        Page.GOOGLE_DRIVE -> GoogleDriveForm(data.settings.cloud as? GoogleDriveConfig, model)
                         Page.KEY -> KeyForm(data.settings.marketKey, model)
                         Page.CURRENCY -> CurrencyPage(data.settings.currency, model)
                         Page.ASSET_GROUPS -> AssetGroupsList(data.book, data.settings.orderControl, model, reorder)
@@ -189,7 +188,6 @@ private fun titleFor(route: Route) = when (route.page) {
     Page.DEBT_DETAILS -> "Долги"
     Page.PORTFOLIO_FORM -> if (route.id == null) "Новый портфель" else "Настройки портфеля"
     Page.PROPERTY_FORM -> if (route.id == null) "Новый актив" else "Редактирование актива"
-    Page.CRYPTO_FORM -> "Новый криптоактив"
     Page.ACCOUNT_FORM -> if (route.id == null) "Новый счёт" else "Редактирование счёта"
     Page.LOT_FORM -> if (route.id == null) "Добавить покупку" else "Редактирование покупки"
     Page.LOT_BATCH -> "Несколько покупок"
@@ -198,7 +196,8 @@ private fun titleFor(route: Route) = when (route.page) {
     Page.SETTINGS -> "Настройки"
     Page.PROPERTY_CATEGORIES -> "Категории имущества"
     Page.PROPERTY_CATEGORY_FORM -> if (route.id == null) "Новая категория" else "Редактирование категории"
-    Page.CLOUD -> "Облачная синхронизация"
+    Page.CLOUD -> "Синхронизация WebDAV"
+    Page.GOOGLE_DRIVE -> "Google Диск"
     Page.KEY -> "Зарубежные котировки"
     Page.CURRENCY -> "Валюта отображения"
     Page.ASSET_GROUPS -> "Группы активов"
@@ -461,22 +460,16 @@ private fun PropertyPage(data: DepotData, model: DepotViewModel, drag: OrderDrag
     if (assets.isEmpty()) {
         Empty("Ваше имущество", "Добавьте квартиру, машину, деньги или другой актив с текущей оценкой.",
             IconId.HOME, "Добавить имущество") { model.go(Page.PROPERTY_FORM) }
-        Press("Добавить криптоактив", Modifier.fillMaxWidth(), IconId.COIN, secondary = true) { model.go(Page.CRYPTO_FORM) }
     } else {
         OverviewAllocation(data, result, SummaryScope.PROPERTY)
         Press("Добавить имущество", Modifier.fillMaxWidth(), IconId.PLUS, secondary = true) { model.go(Page.PROPERTY_FORM) }
-        Press("Добавить криптоактив", Modifier.fillMaxWidth(), IconId.COIN, secondary = true) { model.go(Page.CRYPTO_FORM) }
         Choice("Сортировка имущества", sort, PropertySort.entries, PropertySort::title, model::propertySort)
         for ((index, asset) in assets.withIndex()) key(asset.id) {
             val order = if (sort == PropertySort.MANUAL) Modifier.orderRow(drag, index, control) else Modifier
             Column(order, horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 val converted = data.market.rates.convert(asset.value, fx)
                 val price = converted?.let { amount(it, fx) } ?: amount(asset.value.amount, asset.value.currency)
-                val detail = asset.crypto?.let { crypto ->
-                    listOfNotNull("${decimal(crypto.quantity, 18)} ${crypto.symbol}", crypto.storage.takeIf(String::isNotBlank))
-                        .joinToString(" · ")
-                } ?: data.book.propertyCategoryTitle(asset)
-                AssetRow(asset.name, detail, price,
+                AssetRow(asset.name, data.book.propertyCategoryTitle(asset), price,
                     asset.debt?.let { "Долг ${amount(it.amount, it.currency)}" },
                     asset.category.icon(), asset.category.tone()) { model.go(Page.PROPERTY_FORM, asset.id) }
                 if (sort == PropertySort.MANUAL) {
@@ -548,7 +541,7 @@ private fun AccountRows(title: String, accounts: List<FinancialAccount>, data: D
 @Composable
 private fun AddPage(data: DepotData, model: DepotViewModel) {
     Copy("Что добавим?", 30, bold = true)
-    AssetRow("Покупка бумаги", "Акции, облигации, фонды", "", null, IconId.CHART) {
+    AssetRow("Покупка в портфель", "Акции, облигации, фонды, криптовалюта", "", null, IconId.CHART) {
         val portfolio = data.book.activePortfolios.singleOrNull()
         if (data.book.activePortfolios.isEmpty()) model.replace(Page.PORTFOLIO_FORM, addLot = true)
         else model.replace(Page.LOT_FORM, portfolio = portfolio?.id)
@@ -564,9 +557,6 @@ private fun AddPage(data: DepotData, model: DepotViewModel) {
     }
     AssetRow("Имущество", "Недвижимость, транспорт, деньги", "", null, IconId.HOME) {
         model.replace(Page.PROPERTY_FORM)
-    }
-    AssetRow("Криптоактив", "Количество монет и ручная оценка", "", null, IconId.COIN) {
-        model.replace(Page.CRYPTO_FORM)
     }
     AssetRow("Счёт", "Вклад, заём или кредит", "", null, IconId.BANK) {
         model.replace(Page.ACCOUNT_FORM)
@@ -599,11 +589,12 @@ private fun SettingsPage(data: DepotData, model: DepotViewModel) {
     }
     AssetRow("Котировки Twelve Data", if (data.settings.marketKey.isNotEmpty()) "Ключ сохранён" else "Введите ключ вашего аккаунта",
         "", null, IconId.KEY) { model.go(Page.KEY) }
-    AssetRow("Синхронизация WebDAV", when {
-        config == null -> "Подключите своё облако"
-        synced == 0L -> "Ожидается первая синхронизация"
-        else -> "Обновлено ${Instant.ofEpochMilli(synced).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM, HH:mm", Russian))}"
-    }, "", null, IconId.CLOUD) { model.go(Page.CLOUD) }
+    val cloudStatus = if (synced == 0L) "Ожидается первая синхронизация"
+        else "Обновлено ${Instant.ofEpochMilli(synced).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM, HH:mm", Russian))}"
+    AssetRow("Google Диск", if (config is GoogleDriveConfig) cloudStatus else "Подключите аккаунт Google",
+        "", null, IconId.CLOUD) { model.go(Page.GOOGLE_DRIVE) }
+    AssetRow("Синхронизация WebDAV", if (config is CloudConfig) cloudStatus else "Подключите своё облако",
+        "", null, IconId.CLOUD) { model.go(Page.CLOUD) }
     if (config != null) Press("Синхронизировать сейчас", Modifier.fillMaxWidth(), IconId.REFRESH,
         secondary = true, enabled = !model.working, onClick = model::sync)
     Copy("Резервная копия", 20, bold = true)

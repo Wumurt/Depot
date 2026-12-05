@@ -17,10 +17,13 @@ object Codec {
     private const val propertyOrderVersion = 9
     private const val depositContractVersion = 10
     private const val cryptoVersion = 11
+    private const val cryptoPortfolioVersion = 12
     const val maxFileSize = 12 * 1024 * 1024
 
     fun encodeBook(book: Book): ByteArray {
         val version = when {
+            book.lots.any { it.listing.category == Category.CRYPTO } ||
+                book.sales.any { it.listing.category == Category.CRYPTO } -> cryptoPortfolioVersion
             book.properties.any { it.crypto != null } -> cryptoVersion
             book.accounts.any { it.opened != null || it.openingPrincipal != null || it.termInterestOverride != null } -> depositContractVersion
             book.propertyOrders.isNotEmpty() -> propertyOrderVersion
@@ -48,6 +51,7 @@ object Codec {
                     .put("time", it.time?.toString())
                     .put("sourceFingerprint", it.sourceFingerprint)
                     .put("quoteLink", it.quoteLink?.let(::quoteLink))
+                    .put("legacyCrypto", it.legacyCrypto?.let(::legacyCrypto))
             }))
             .put("properties", JSONArray(book.properties.sortedBy { it.id }.map {
                 header(it).put("name", it.name).put("category", it.category.name)
@@ -108,7 +112,7 @@ object Codec {
         require(bytes.size <= maxFileSize)
         val json = JSONObject(bytes.decodeToString())
         val version = json.getInt("version")
-        require(version in legacyVersion..cryptoVersion) { "Обновите приложение, чтобы открыть эту версию книги активов" }
+        require(version in legacyVersion..cryptoPortfolioVersion) { "Обновите приложение, чтобы открыть эту версию книги активов" }
         return Book(
             json.getJSONArray("portfolios").decode { Portfolio(id(), getString("name"), stamp(), deleted()) },
             json.getJSONArray("lots").decode {
@@ -119,7 +123,8 @@ object Codec {
                     optJSONObject("debt")?.let(::money), optJSONObject("manual")?.let(::money), stamp(), deleted(),
                     if (version >= importedLotsVersion) day("quantityAsOf") else null, readQuoteLink(),
                     if (version >= splitsVersion) day("manualPriceUnitsDate") else null,
-                    if (version >= brokerVersion) time() else null, if (version >= brokerVersion) sourceFingerprint() else null)
+                    if (version >= brokerVersion) time() else null, if (version >= brokerVersion) sourceFingerprint() else null,
+                    if (version >= cryptoPortfolioVersion) optJSONObject("legacyCrypto")?.let(::legacyCrypto) else null)
             },
             json.getJSONArray("properties").decode {
                 Property(id(), getString("name"), Category.valueOf(getString("category")),
@@ -166,7 +171,7 @@ object Codec {
             if (version < propertyOrderVersion) emptyList() else json.getJSONArray("propertyOrders").decode {
                 PropertyOrder(id(), order(), stamp())
             },
-        )
+        ).migrateCryptoProperties()
     }
 
     fun encodeMarket(cache: MarketCache): ByteArray = JSONObject()
@@ -223,6 +228,14 @@ object Codec {
 
     private fun money(json: JSONObject) =
         Money(json.getString("amount").toBigDecimal(), Fx.valueOf(json.getString("currency")))
+
+    private fun legacyCrypto(value: LegacyCryptoDetails) = JSONObject().put("storage", value.storage)
+        .put("note", value.note).put("pricedOn", value.pricedOn?.toString())
+        .put("purchaseDateKnown", value.purchaseDateKnown)
+
+    private fun legacyCrypto(json: JSONObject) = with(json) {
+        LegacyCryptoDetails(optString("storage"), optString("note"), day("pricedOn"), getBoolean("purchaseDateKnown"))
+    }
 
     private fun listing(value: Listing) = JSONObject().put("symbol", value.symbol).put("name", value.name)
         .put("isin", value.isin).put("currency", value.currency.name).put("feed", value.feed.name)

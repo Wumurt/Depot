@@ -172,7 +172,13 @@ class DepotRepository(private val context: Context) {
     suspend fun orderControl(control: OrderControl) = changeSettings { it.copy(orderControl = control) }
     suspend fun theme(theme: ThemeMode) = changeSettings { it.copy(theme = theme) }
     suspend fun marketKey(key: String) = changeSettings { it.copy(marketKey = key.trim()) }
-    suspend fun cloud(config: CloudConfig?) = changeSettings { it.copy(cloud = config, syncedAt = 0) }
+    suspend fun cloud(config: CloudConfig?) = syncing.withLock {
+        changeSettings { it.copy(cloud = config, syncedAt = 0) }
+    }
+
+    internal suspend fun connectDrive(config: GoogleDriveConfig, token: String) {
+        syncToCloud(null, config, token)
+    }
 
     private suspend fun changeSettings(change: (Settings) -> Settings) = withContext(Dispatchers.IO) {
         initialize()
@@ -343,30 +349,47 @@ class DepotRepository(private val context: Context) {
         }
     }
 
-    suspend fun sync(network: Network? = null): Boolean = withContext(Dispatchers.IO) {
+    suspend fun sync(network: Network? = null): Boolean = syncToCloud(network, null, null)
+
+    private suspend fun syncToCloud(network: Network?, newDrive: GoogleDriveConfig?, token: String?): Boolean = withContext(Dispatchers.IO) {
         initialize()
         syncing.withLock {
             val snapshot = mutable.value
             check(snapshot.error == null) { snapshot.error.orEmpty() }
-            val config = snapshot.settings.cloud ?: return@withLock false
+            val config = newDrive ?: snapshot.settings.cloud ?: return@withLock false
+            val http = connection(network)
             val merged = try {
-                synchronize(WebDavRemote(connection(network), config), snapshot.book, config.passphrase)
+                when (config) {
+                    is CloudConfig -> synchronize(WebDavRemote(http, config), snapshot.book, config.passphrase)
+                    is GoogleDriveConfig -> syncDrive(config, http, snapshot.book, token)
+                }
             } catch (_: javax.crypto.AEADBadTagException) {
                 throw IllegalArgumentException("Фраза шифрования не подходит к файлу в облаке")
             }
-            local.withLock applyMerge@ {
+            local.withLock {
                 val current = mutable.value
-                if (current.settings.cloud != config) return@applyMerge false
                 val book = current.book.merge(merged)
                 if (book != current.book) {
                     vault.saveBook(book)
                     mutable.value = current.copy(book = book)
                 }
-                val settings = current.settings.copy(syncedAt = System.currentTimeMillis())
+                val settings = current.settings.copy(cloud = config, syncedAt = System.currentTimeMillis())
                 vault.saveSettings(settings)
                 mutable.value = mutable.value.copy(settings = settings)
                 true
             }
+        }
+    }
+
+    private suspend fun syncDrive(config: GoogleDriveConfig, http: Http, book: Book, token: String?): Book {
+        val access = GoogleDriveAccess(context)
+        suspend fun authorize() = access.token(access.authorize(config.account))
+        val authorized = token ?: authorize()
+        return try {
+            GoogleDriveRemote(http, authorized, vault.device).sync(book, config.passphrase)
+        } catch (_: DriveTokenExpired) {
+            access.forgetToken(authorized)
+            GoogleDriveRemote(http, authorize(), vault.device).sync(book, config.passphrase)
         }
     }
 

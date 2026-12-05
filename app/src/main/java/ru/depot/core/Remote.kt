@@ -14,7 +14,7 @@ import java.time.temporal.ChronoUnit
 import java.util.Base64
 import java.util.Locale
 
-data class Reply(val code: Int, val body: ByteArray, val etag: String? = null)
+data class Reply(val code: Int, val body: ByteArray, val etag: String? = null, val location: String? = null)
 
 fun interface Http {
     fun exchange(request: Request): Reply
@@ -47,7 +47,7 @@ class HttpsClient(private val open: (URL) -> HttpURLConnection = { it.openConnec
             val body = if (code in 200..299 && request.method in setOf("GET", "POST")) {
                 connection.inputStream.use { it.readLimited() }
             } else ByteArray(0)
-            return Reply(code, body, connection.getHeaderField("ETag"))
+            return Reply(code, body, connection.getHeaderField("ETag"), connection.getHeaderField("Location"))
         } finally {
             connection.disconnect()
         }
@@ -74,7 +74,12 @@ private fun httpsUri(url: String): URI = try {
     throw IllegalArgumentException("Укажите действительный HTTPS-адрес без логина в ссылке")
 }
 
-data class CloudConfig(val folder: String, val username: String, val password: String, val passphrase: String) {
+data class CloudConfig(
+    val folder: String,
+    val username: String,
+    val password: String,
+    override val passphrase: String,
+) : CloudConnection {
     val file: String
         get() {
             val uri = httpsUri(folder)

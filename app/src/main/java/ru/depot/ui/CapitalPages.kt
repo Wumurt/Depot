@@ -80,7 +80,7 @@ internal fun PortfolioBreakdown(
                 val holding = position.holding
                 val value = if (position.value.amount == null) position.nativeValue.formatted(holding.listing.currency)
                     else position.value.formatted(fx)
-                AssetRow(holding.listing.symbol, "${holding.listing.name}\n${holding.quantity.shareUnits()}",
+                AssetRow(holding.listing.symbol, "${holding.listing.name}\n${holding.quantity.unitsFor(holding.listing)}",
                     value, null, holding.listing.category.icon()) {
                     model.go(Page.HOLDING, holding.lots.first().open.lot.id, item.portfolio.id, security = holding.key)
                 }

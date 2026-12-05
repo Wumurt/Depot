@@ -38,7 +38,9 @@ internal fun LotForm(data: DepotData, item: Lot?, portfolio: String?, model: Dep
         return
     }
     var portfolioId by rememberSaveable { mutableStateOf(item?.portfolioId ?: portfolio.orEmpty()) }
-    var day by rememberSaveable { mutableStateOf((item?.purchased ?: LocalDate.now()).toString()) }
+    var day by rememberSaveable {
+        mutableStateOf(if (item?.legacyCrypto?.purchaseDateKnown == false) "" else (item?.purchased ?: LocalDate.now()).toString())
+    }
     PortfolioChoice(available, portfolioId) { portfolioId = it }
     PurchaseEditor(data, item, portfolioId.takeIf { id -> available.any { it.id == id } }, day, { day = it }, model,
         onSave = { model.purchases(listOf(it)) }, onDelete = item?.let { { model.deleteLot(it.id) } })
@@ -98,7 +100,7 @@ internal fun PurchaseBatch(
         if (rows.isNotEmpty()) {
             Copy("Покупки в списке · ${rows.size}", 20, bold = true)
             for (row in rows) {
-                AssetRow(row.listing.symbol, row.listing.name, "${decimal(row.quantity, 8)} шт.",
+                AssetRow(row.listing.symbol, row.listing.name, row.quantity.unitsFor(row.listing),
                     row.unitCost?.let { amount(it.amount, it.currency) }, row.listing.category.icon()) { edit(row.id) }
             }
         }
@@ -157,6 +159,10 @@ private fun PurchaseEditor(
             linkMessage = ""
         }
     } else {
+        val crypto = selected.category == Category.CRYPTO
+        val unit = if (crypto) "монету" else "бумагу"
+        val legacy = item?.legacyCrypto?.takeIf { crypto }
+        val allowUnknownCost = crypto || item != null && item.unitCost == null
         val lastSplit = portfolioId?.let { data.book.splitsFor(it, selected).lastOrNull()?.terms?.date }
         Panel(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -192,7 +198,8 @@ private fun PurchaseEditor(
                 }
             }
             if (linkMessage.isNotBlank()) Copy(linkMessage, 12, Muted)
-            Press("Выбрать другую бумагу", Modifier.fillMaxWidth(), secondary = true, enabled = !linking) {
+            Press(if (crypto) "Сменить инструмент" else "Выбрать другую бумагу", Modifier.fillMaxWidth(),
+                secondary = true, enabled = !linking) {
                 listing = null
                 price = ""
                 manualPrice = ""
@@ -201,11 +208,14 @@ private fun PurchaseEditor(
             }
         }
         Panel(Modifier.fillMaxWidth()) {
-            if (onDateChange != null) DayField("Дата покупки", date, update = onDateChange)
+            if (onDateChange != null) DayField("Дата покупки", date, optional = legacy?.purchaseDateKnown == false,
+                update = onDateChange)
             item?.quantityAsOf?.let { KeyValue("Количество на дату", it.label()) }
-            NumberField("Количество", units, { units = it })
-            NumberField("Цена за бумагу · ${selected.currency.name}", price, { price = it },
-                if (item != null && item.unitCost == null) "Можно оставить пустой" else "")
+            val quantityLabel = if (crypto) "Количество монет" else "Количество"
+            NumberField(quantityLabel, units, { units = it }, limit = if (crypto) 51 else 32)
+            val priceLabel = if (crypto) "Цена покупки за монету" else "Цена за бумагу"
+            NumberField("$priceLabel · ${selected.currency.name}", price, { price = it },
+                if (allowUnknownCost) "Можно оставить пустой" else "")
             if (item?.quantityAsOf?.toString()?.let { it != date } == true) {
                 Copy("Укажите цену покупки в пересчёте на единицу из снимка количества.", 12, Muted)
             } else {
@@ -217,13 +227,21 @@ private fun PurchaseEditor(
                 Copy("${feedName(selected.feed)} за ${lastKnown.day.label()} · ${amount(lastKnown.money.amount, lastKnown.money.currency)}", 12, Muted)
             }
             NumberField(
-                "${if (lastSplit == null) "Ручная цена за бумагу" else "Ручная цена после сплита"} · ${selected.currency.name}",
+                "${if (lastSplit == null) "Ручная цена за $unit" else "Ручная цена после сплита"} · ${selected.currency.name}",
                 manualPrice, { manualPrice = it },
                 if (selected.feed != Feed.MANUAL) "Если поле пустое, используется котировка"
                 else if (price.isNotBlank()) "Если поле пустое, используется цена покупки" else "Необязательно",
             )
             if (heldManualPrice != null && item?.listing == selected) {
                 Copy("Прежняя ручная цена (${amount(heldManualPrice.amount, heldManualPrice.currency)}) приостановлена до обновления.", 12, Muted)
+            }
+        }
+        if (legacy != null) {
+            Panel(Modifier.fillMaxWidth()) {
+                Copy("Перенесено из имущества", 15, bold = true)
+                if (legacy.storage.isNotBlank()) KeyValue("Место хранения", legacy.storage)
+                legacy.pricedOn?.let { KeyValue("Дата оценки при переносе", it.label()) }
+                if (legacy.note.isNotBlank()) Copy(legacy.note, 13, Muted)
             }
         }
         DebtPanel(debt, { debt = it }, debtFx) { debtFx = it }
@@ -236,20 +254,22 @@ private fun PurchaseEditor(
         Press(saveLabel, Modifier.fillMaxWidth(), IconId.CHECK, enabled = !model.working && !linking) {
             try {
                 require(portfolioId != null) { "Выберите портфель" }
-                val count = units.number("Количество")
+                val count = if (crypto) units.number("Количество монет", 18, 32) else units.number("Количество")
                 require(count.signum() > 0) { "Количество должно быть больше нуля" }
-                val purchase = if (price.isBlank() && item != null && item.unitCost == null) null else {
-                    val cost = price.number("Цена за бумагу")
-                    require(item?.unitCost?.amount?.signum() == 0 || cost.signum() > 0) { "Цена за бумагу должна быть больше нуля" }
+                val priceDigits = if (crypto) 18 else 8
+                val purchase = if (price.isBlank() && allowUnknownCost) null else {
+                    val cost = price.number("Цена покупки", priceDigits)
+                    require(item?.unitCost?.amount?.signum() == 0 || cost.signum() > 0) { "Цена покупки должна быть больше нуля" }
                     Money(cost, selected.currency)
                 }
                 val commission = if (fee.isBlank()) BigDecimal.ZERO else fee.number("Комиссия")
-                val enteredPrice = manualPrice.takeIf { it.isNotBlank() }?.let { Money(it.number("Ручная цена"), selected.currency) }
+                val enteredPrice = manualPrice.takeIf { it.isNotBlank() }?.let { Money(it.number("Ручная цена", priceDigits), selected.currency) }
                 val previousPrice = heldManualPrice.takeIf { item?.listing == selected }
                 onSave(Lot(recordId, portfolioId, selected, count, purchase, commission,
-                    LocalDate.parse(date), debt.debt(debtFx), enteredPrice ?: previousPrice, quantityAsOf = item?.quantityAsOf,
+                    if (date.isBlank() && legacy?.purchaseDateKnown == false) checkNotNull(item).purchased else LocalDate.parse(date),
+                    debt.debt(debtFx), enteredPrice ?: previousPrice, quantityAsOf = item?.quantityAsOf,
                     manualPriceUnitsDate = if (enteredPrice != null) lastSplit else item?.manualPriceUnitsDate.takeIf { previousPrice != null },
-                    time = item?.time))
+                    time = item?.time, legacyCrypto = legacy?.copy(purchaseDateKnown = date.isNotBlank())))
                 error = ""
             } catch (failure: IllegalArgumentException) {
                 error = failure.message ?: "Проверьте параметры покупки"

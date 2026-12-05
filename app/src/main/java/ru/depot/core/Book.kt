@@ -29,9 +29,9 @@ enum class Fx(val sign: String) {
 enum class Category(val title: String, val isProperty: Boolean = false) {
     STOCK("Акции"), BOND("Облигации"), FUND("Фонды"), SECURITY("Прочие бумаги"),
     HOME("Недвижимость", true), CAR("Транспорт", true), CASH("Деньги", true), OTHER("Другое", true),
-    DEPOSIT("Вклады"), LOAN_GIVEN("Выданные займы"), CRYPTO("Криптоактивы", true);
+    DEPOSIT("Вклады"), LOAN_GIVEN("Выданные займы"), CRYPTO("Криптовалюта");
 
-    val isSecurity get() = ordinal <= SECURITY.ordinal
+    val isSecurity get() = ordinal <= SECURITY.ordinal || this == CRYPTO
 }
 
 enum class Feed { MOEX, TWELVE, MANUAL }
@@ -53,10 +53,19 @@ data class Listing(
     init {
         require(symbol.isNotBlank() && name.isNotBlank() && category.isSecurity)
         require(isin.isEmpty() || validIsin(isin))
+        if (category == Category.CRYPTO) {
+            require(feed == Feed.MANUAL && isin.isEmpty() && validCryptoSymbol(symbol)) {
+                "Укажите тикер криптовалюты, например BTC или ETH"
+            }
+        }
     }
 
-    internal val legacyKey get() = "$feed:$board:$symbol:$currency"
+    internal val legacyKey get() = if (category == Category.CRYPTO) "CRYPTO:$symbol:$currency" else "$feed:$board:$symbol:$currency"
     val key get() = "$legacyKey:${isin.uppercase(Locale.ROOT)}:$market"
+
+    internal fun validTradeQuantity(quantity: BigDecimal): Boolean = quantity.signum() > 0 &&
+        if (category == Category.CRYPTO) quantity.precision() <= 32 && quantity.scale() in 0..18
+        else quantity.precision() <= 20 && quantity.scale() in -10..12
 
     val isMoexAlias get() = feed == Feed.TWELVE && board.equals("MISX", true)
 
@@ -110,10 +119,12 @@ data class Lot(
     val manualPriceUnitsDate: LocalDate? = null,
     val time: LocalTime? = null,
     val sourceFingerprint: String? = null,
+    val legacyCrypto: LegacyCryptoDetails? = null,
 ) : Entry {
     init {
         require(id.isNotBlank() && portfolioId.isNotBlank())
-        require(quantity.signum() > 0 && quantity.precision() <= 20 && quantity.scale() in -10..12)
+        require(listing.validTradeQuantity(quantity)) { "Проверьте количество" }
+        require(legacyCrypto == null || listing.category == Category.CRYPTO)
         require(fee.signum() >= 0 && fee.precision() <= 20 && fee.scale() in -10..12)
         require(unitCost == null || unitCost.currency == listing.currency)
         require(manualPrice == null || manualPrice.currency == listing.currency)
@@ -146,7 +157,7 @@ data class Property(
     init {
         require(id.isNotBlank() && name.isNotBlank() && name.length <= 100)
         require(customCategoryId == null || customCategoryId.isNotBlank() && category == Category.OTHER)
-        require(category.isProperty && note.length <= 1000)
+        require((category.isProperty || category == Category.CRYPTO) && note.length <= 1000)
         require((category == Category.CRYPTO) == (crypto != null))
         if (crypto != null) {
             require(value.currency == crypto.unitPrice.currency && value.amount.compareTo(crypto.value.amount) == 0) {

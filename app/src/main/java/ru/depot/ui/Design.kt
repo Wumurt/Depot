@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ru.depot.core.Category
 import ru.depot.core.Fx
+import ru.depot.core.Listing
 import ru.depot.core.ThemeMode
 import java.math.BigDecimal
 import java.text.NumberFormat
@@ -182,6 +183,9 @@ internal fun BigDecimal.shareUnits(): String {
     val count = decimal(this, 12)
     return if (count == "0" && signum() > 0) "< 0,000000000001 шт." else "$count шт."
 }
+
+internal fun BigDecimal.unitsFor(listing: Listing): String =
+    if (listing.category == Category.CRYPTO) "${decimal(this, 18)} ${listing.symbol}" else shareUnits()
 
 internal fun amount(value: BigDecimal, currency: Fx): String = "${decimal(value)} ${currency.sign}"
 internal fun signed(value: BigDecimal, currency: Fx): String =

@@ -21,7 +21,7 @@ internal const val purchaseHistoryDays = 14L
 
 internal val Listing.canLookUpMoex: Boolean
     get() = feed == Feed.MOEX || isMoexAlias ||
-        feed == Feed.MANUAL && (currency == Fx.RUB || isin.startsWith("RU", ignoreCase = true))
+        feed == Feed.MANUAL && category != Category.CRYPTO && (currency == Fx.RUB || isin.startsWith("RU", ignoreCase = true))
 
 internal fun Listing.canResolveToMoex(candidate: Listing): Boolean {
     if (!canLookUpMoex || candidate.feed != Feed.MOEX || candidate.board.isBlank() || currency != candidate.currency) return false

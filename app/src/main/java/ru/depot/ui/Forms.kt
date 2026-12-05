@@ -72,7 +72,7 @@ internal fun PropertyForm(item: Property?, book: Book, defaultFx: Fx, model: Dep
     val customCategories = book.activePropertyCategories
     var name by rememberSaveable { mutableStateOf(item?.name.orEmpty()) }
     val categories = remember(customCategories) {
-        Category.entries.filter { it.isProperty && it != Category.CRYPTO }.associate { it.name to it.title } +
+        Category.entries.filter(Category::isProperty).associate { it.name to it.title } +
             customCategories.associate { "custom:${it.id}" to book.propertyCategoryName(it) }
     }
     var selectedCategory by rememberSaveable {
@@ -223,6 +223,7 @@ internal fun AccountForm(item: FinancialAccount?, defaultFx: Fx, model: DepotVie
 internal fun Lookup(defaultFx: Fx, model: DepotViewModel, select: (Listing) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var manual by rememberSaveable { mutableStateOf(false) }
+    var crypto by rememberSaveable { mutableStateOf(false) }
     var result by remember { mutableStateOf<SearchResult?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by rememberSaveable { mutableStateOf("") }
@@ -271,27 +272,39 @@ internal fun Lookup(defaultFx: Fx, model: DepotViewModel, select: (Listing) -> U
                 listing.isin.takeIf { it.isNotBlank() }, listing.category.icon()) { select(listing) }
         }
     }
-    Press(if (manual) "Скрыть ручной ввод" else "Ввести вручную", Modifier.fillMaxWidth(), secondary = true) {
+    Press(if (manual) "Скрыть ручной ввод" else "Ввести бумагу вручную", Modifier.fillMaxWidth(), secondary = true) {
         manual = !manual
+        crypto = false
+        error = ""
     }
-    if (manual) {
+    Press(if (crypto) "Скрыть ввод криптовалюты" else "Добавить криптовалюту", Modifier.fillMaxWidth(),
+        IconId.COIN, secondary = true) {
+        crypto = !crypto
+        manual = false
+        error = ""
+    }
+    if (manual || crypto) key(crypto) {
         var symbol by rememberSaveable { mutableStateOf(if (!validIsin(query)) query.trim() else "") }
         var name by rememberSaveable { mutableStateOf("") }
         var isin by rememberSaveable { mutableStateOf(query.trim().takeIf(::validIsin).orEmpty()) }
         var fx by rememberSaveable { mutableStateOf(defaultFx) }
         var category by rememberSaveable { mutableStateOf(Category.STOCK) }
         Panel(Modifier.fillMaxWidth()) {
-            Field("Тикер", symbol, { symbol = it }, limit = 24)
-            Field("Название бумаги", name, { name = it }, limit = 100)
-            Field("ISIN", isin, { isin = it }, "Необязательно", limit = 12)
-            Choice("Категория бумаги", category, Category.entries.filter { it.isSecurity }, Category::title) { category = it }
-            Choice("Валюта бумаги", fx, Fx.entries, Fx::name) { fx = it }
-            Press("Выбрать бумагу", Modifier.fillMaxWidth(), IconId.CHECK) {
+            Field("Тикер", symbol, { symbol = it }, hint = if (crypto) "BTC или ETH" else "", limit = if (crypto) 16 else 24)
+            Field(if (crypto) "Название монеты" else "Название бумаги", name, { name = it }, limit = 100)
+            if (!crypto) {
+                Field("ISIN", isin, { isin = it }, "Необязательно", limit = 12)
+                val categories = Category.entries.filter { it.isSecurity && it != Category.CRYPTO }
+                Choice("Категория бумаги", category, categories, Category::title) { category = it }
+            }
+            Choice(if (crypto) "Валюта оценки" else "Валюта бумаги", fx, Fx.entries, Fx::name) { fx = it }
+            Press(if (crypto) "Выбрать монету" else "Выбрать бумагу", Modifier.fillMaxWidth(), IconId.CHECK) {
                 val ticker = symbol.trim().uppercase(Locale.ROOT)
-                val code = isin.trim().uppercase(Locale.ROOT)
-                if (ticker.isBlank()) error = "Укажите тикер"
+                val code = if (crypto) "" else isin.trim().uppercase(Locale.ROOT)
+                if (crypto && !validCryptoSymbol(ticker)) error = "Укажите тикер криптовалюты, например BTC или ETH"
+                else if (ticker.isBlank()) error = "Укажите тикер"
                 else if (code.isNotBlank() && !validIsin(code)) error = "Некорректный ISIN"
-                else select(Listing(ticker, name.trim().ifBlank { ticker }, code, fx, category = category))
+                else select(Listing(ticker, name.trim().ifBlank { ticker }, code, fx, category = if (crypto) Category.CRYPTO else category))
             }
         }
     }
@@ -365,8 +378,8 @@ internal fun MoneyField(
 }
 
 @Composable
-internal fun NumberField(label: String, value: String, update: (String) -> Unit, hint: String = "") =
-    Field(label, value, update, hint, limit = 32, keyboard = KeyboardType.Decimal)
+internal fun NumberField(label: String, value: String, update: (String) -> Unit, hint: String = "", limit: Int = 32) =
+    Field(label, value, update, hint, limit = limit, keyboard = KeyboardType.Decimal)
 
 @Composable
 internal fun Field(
@@ -495,10 +508,10 @@ internal fun Confirm(title: String, detail: String, dismiss: () -> Unit, acceptL
 
 internal fun BigDecimal?.input() = this?.toPlainString()?.replace('.', ',').orEmpty()
 
-internal fun String.number(label: String, fractionalDigits: Int = 8): BigDecimal {
+internal fun String.number(label: String, fractionalDigits: Int = 8, integerDigits: Int = 16): BigDecimal {
     val value = trim().filterNot { it.isWhitespace() || it == '\u00a0' || it == '\u202f' }.replace(',', '.')
-    require(value.matches(Regex("[0-9]{1,16}([.][0-9]{1,$fractionalDigits})?"))) {
-        "Проверьте поле «$label». Допустимо до 16 цифр и $fractionalDigits знаков после запятой."
+    require(value.matches(Regex("[0-9]{1,$integerDigits}([.][0-9]{1,$fractionalDigits})?"))) {
+        "Проверьте поле «$label». Допустимо до $integerDigits цифр и $fractionalDigits знаков после запятой."
     }
     return value.toBigDecimal()
 }

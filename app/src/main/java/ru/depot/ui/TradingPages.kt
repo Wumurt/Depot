@@ -31,7 +31,7 @@ internal fun PortfolioPage(data: DepotData, model: DepotViewModel, id: String?) 
         IconPress(IconId.REFRESH, "Обновить котировки", onClick = model::refresh)
     }
     Panel(Modifier.fillMaxWidth()) {
-        Copy("Стоимость бумаг", 13, Muted)
+        Copy("Стоимость портфеля", 13, Muted)
         Copy(valuation(result.gross, fx, result.missingValues, result.assetItems), 30, bold = true, mono = true)
         if (performance.total > 0) PortfolioReturnLine(performance, fx)
         if (result.debt.signum() > 0 || result.missingDebts > 0) {
@@ -47,7 +47,7 @@ internal fun PortfolioPage(data: DepotData, model: DepotViewModel, id: String?) 
     Press("История операций", Modifier.fillMaxWidth(), IconId.DOCUMENT, secondary = true) { model.go(Page.OPERATIONS, id) }
     Press("Аналитика", Modifier.fillMaxWidth(), IconId.CHART, secondary = true) { model.go(Page.ANALYTICS, id) }
     Coverage(result, data) { model.go(Page.QUOTE_ISSUES, id) }
-    Copy("Бумаги", 20, bold = true)
+    Copy("Позиции", 20, bold = true)
     if (holdings.isEmpty()) Copy("В портфеле нет открытых позиций.", 14, Muted)
     val sorted = holdings.sortedWith(compareByDescending<Holding> { holding ->
         holding.value?.let { data.market.rates.convert(it, holding.listing.currency, fx) }
@@ -57,7 +57,7 @@ internal fun PortfolioPage(data: DepotData, model: DepotViewModel, id: String?) 
         val total = converted?.let { amount(it, fx) } ?: holding.value?.let { amount(it, holding.listing.currency) } ?: "—"
         val value = if (holding.hasEstimates && holding.value != null) "≈ $total" else total
         val caption = buildList {
-            add(holding.quantity.shareUnits())
+            add(holding.quantity.unitsFor(holding.listing))
             holding.quote?.let { add(unitAmount(it.money.amount, it.money.currency)) }
         }.joinToString(" · ")
         val gain = holding.gain?.let { signed(it, holding.listing.currency) }
@@ -90,7 +90,7 @@ internal fun HoldingPage(data: DepotData, portfolioId: String?, lotId: String?, 
     Copy(holding.listing.symbol, 32, bold = true)
     Copy(holding.listing.name, 14, Muted)
     Panel(Modifier.fillMaxWidth()) {
-        KeyValue("Количество", holding.quantity.shareUnits())
+        KeyValue("Количество", holding.quantity.unitsFor(holding.listing))
         KeyValue("Стоимость позиции", holding.value?.let { (if (holding.hasEstimates) "≈ " else "") + amount(it, fx) } ?: "—")
         KeyValue("Себестоимость остатка", holding.cost?.let { amount(it, fx) } ?: "—")
         KeyValue("Средняя себестоимость", holding.cost?.let {
@@ -100,13 +100,13 @@ internal fun HoldingPage(data: DepotData, portfolioId: String?, lotId: String?, 
         val quote = holding.quote
         if (quote != null) KeyValue("${feedName(holding.listing.feed)} · ${quote.day.label()}", unitAmount(quote.money.amount, fx))
     }
-    Press("Продать бумагу", Modifier.fillMaxWidth(), IconId.UPLOAD) {
+    Press(if (holding.listing.category == Category.CRYPTO) "Продать монеты" else "Продать бумагу", Modifier.fillMaxWidth(), IconId.UPLOAD) {
         model.go(Page.SALE_FORM, portfolio = portfolioId, security = holding.key)
     }
     Press("История операций", Modifier.fillMaxWidth(), IconId.DOCUMENT, secondary = true) {
         model.go(Page.OPERATIONS, portfolioId, security = holding.key)
     }
-    if (holding.listing.category != Category.BOND) {
+    if (holding.listing.category != Category.BOND && holding.listing.category != Category.CRYPTO) {
         val count = data.book.splitsFor(portfolioId, holding.listing).size
         val label = if (count == 0) "Сплиты и консолидации" else "Сплиты и консолидации · $count"
         Press(label, Modifier.fillMaxWidth(), IconId.DATE, secondary = true) {
@@ -122,7 +122,8 @@ internal fun HoldingPage(data: DepotData, portfolioId: String?, lotId: String?, 
             priced.position.manual -> "Ручная оценка"
             else -> feedName(lot.listing.feed)
         }
-        AssetRow(lot.purchased.label(), status, priced.open.remainingQuantity.shareUnits(),
+        val dateLabel = if (lot.legacyCrypto?.purchaseDateKnown == false) "Перенесённый остаток" else lot.purchased.label()
+        AssetRow(dateLabel, status, priced.open.remainingQuantity.unitsFor(lot.listing),
             priced.open.unitCost?.let { unitAmount(it, fx) }, IconId.DOCUMENT) {
             model.go(Page.LOT_FORM, lot.id, portfolioId)
         }
@@ -213,13 +214,14 @@ internal fun OperationsPage(data: DepotData, portfolioId: String?, security: Str
         } else if (lot != null) {
             val fx = lot.listing.currency
             val paid = lot.unitCost?.let { amount(it.amount.multiply(lot.quantity).add(lot.fee), fx) } ?: "—"
-            AssetRow(lot.listing.symbol, "Покупка · ${row.label}\n${lot.quantity.shareUnits()}", paid,
+            val operation = if (lot.legacyCrypto?.purchaseDateKnown == false) "Перенесённый остаток" else "Покупка · ${row.label}"
+            AssetRow(lot.listing.symbol, "$operation\n${lot.quantity.unitsFor(lot.listing)}", paid,
                 lot.unitCost?.let { unitAmount(it.amount, fx) }, IconId.DOWNLOAD) { model.go(Page.LOT_FORM, lot.id, portfolio.id) }
         } else {
             val result = checkNotNull(row.sale)
             val sale = result.sale
             val state = if (result.unmatchedQuantity.signum() > 0) "\nНе покрыто покупками: ${decimal(result.unmatchedQuantity, 8)} шт." else ""
-            AssetRow(sale.listing.symbol, "Продажа · ${row.label}\n${result.executedQuantity.shareUnits()}$state",
+            AssetRow(sale.listing.symbol, "Продажа · ${row.label}\n${result.executedQuantity.unitsFor(sale.listing)}$state",
                 signed(result.netProceeds, sale.listing.currency), result.realizedProfit?.let { "Результат ${signed(it, sale.listing.currency)}" },
                 IconId.UPLOAD, detailColor = result.realizedProfit?.let { changeColor(it) }) { model.go(Page.SALE_FORM, sale.id, portfolio.id) }
         }
@@ -256,25 +258,27 @@ internal fun SaleForm(data: DepotData, id: String?, portfolioId: String?, securi
     var confirm by rememberSaveable { mutableStateOf(false) }
     val listing = options[chosen]
     Panel(Modifier.fillMaxWidth()) {
-        Choice("Бумага", chosen, options.keys.toList(), { options[it]?.let { paper -> "${paper.symbol} · ${paper.name}" } ?: "Выберите бумагу" }) {
+        Choice("Инструмент", chosen, options.keys.toList(), { options[it]?.let { paper -> "${paper.symbol} · ${paper.name}" } ?: "Выберите бумагу" }) {
             if (it != chosen) { price = ""; fee = "" }
             chosen = it
         }
         DayField("Дата продажи", date) { date = it }
-        NumberField("Количество", count, { count = it })
+        NumberField("Количество", count, { count = it }, limit = if (listing?.category == Category.CRYPTO) 51 else 32)
         if (listing != null && data.book.splitsFor(portfolio.id, listing).any { it.terms.before > it.terms.after }) {
             Copy("Чтобы закрыть дробный остаток, введите показанное количество с точностью до 12 знаков. Для остатка меньше 0,000000000001 введите 0,000000000001.", 12, Muted)
         }
-        NumberField("Цена продажи за бумагу${listing?.let { " · ${it.currency.name}" }.orEmpty()}", price, { price = it })
+        val unit = if (listing?.category == Category.CRYPTO) "монету" else "бумагу"
+        NumberField("Цена продажи за $unit${listing?.let { " · ${it.currency.name}" }.orEmpty()}", price, { price = it })
         NumberField("Комиссия${listing?.let { " · ${it.currency.name}" }.orEmpty()}", fee, { fee = it }, "Необязательно")
     }
     ErrorLine(error)
     Press("Сохранить продажу", Modifier.fillMaxWidth(), IconId.CHECK, enabled = listing != null && !model.working) {
         try {
             val paper = requireNotNull(listing) { "Выберите бумагу" }
-            val size = count.number("Количество", fractionalDigits = 12)
+            val crypto = paper.category == Category.CRYPTO
+            val size = if (crypto) count.number("Количество", 18, 32) else count.number("Количество", 12)
             require(size.signum() > 0) { "Количество должно быть больше нуля" }
-            val rate = price.number("Цена продажи")
+            val rate = price.number("Цена продажи", if (crypto) 18 else 8)
             require(rate.signum() > 0) { "Цена продажи должна быть больше нуля" }
             val commission = if (fee.isBlank()) BigDecimal.ZERO else fee.number("Комиссия")
             model.sale(Sale(recordId, portfolio.id, paper, size, Money(rate, paper.currency), commission, LocalDate.parse(date), time = item?.time))

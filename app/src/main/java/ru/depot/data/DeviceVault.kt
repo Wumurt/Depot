@@ -19,7 +19,7 @@ import javax.crypto.spec.GCMParameterSpec
 data class Settings(
     val currency: Fx = Fx.RUB,
     val marketKey: String = "",
-    val cloud: CloudConfig? = null,
+    val cloud: CloudConnection? = null,
     val syncedAt: Long = 0,
     val theme: ThemeMode = ThemeMode.SYSTEM,
     val orderControl: OrderControl = OrderControl.BUTTONS,
@@ -45,8 +45,11 @@ internal class DeviceVault(context: Context) {
     fun settings(): Settings {
         val source = read(prefsFile)?.decodeToString()?.let(::JSONObject) ?: return Settings()
         val cloud = source.optJSONObject("cloud")?.let {
-            CloudConfig(it.getString("folder"), it.getString("user"),
-                SecretBox.open(it.getString("password")), SecretBox.open(it.getString("phrase")))
+            val phrase = SecretBox.open(it.getString("phrase"))
+            when (it.optString("provider")) {
+                "googleDrive" -> GoogleDriveConfig(SecretBox.open(it.getString("account")), phrase)
+                else -> CloudConfig(it.getString("folder"), it.getString("user"), SecretBox.open(it.getString("password")), phrase)
+            }
         }
         return Settings(
             currency = Fx.parse(source.optString("currency")) ?: Fx.RUB,
@@ -60,9 +63,12 @@ internal class DeviceVault(context: Context) {
     }
 
     fun saveSettings(value: Settings) {
-        val cloud = value.cloud?.let {
-            JSONObject().put("folder", it.folder).put("user", it.username)
-                .put("password", SecretBox.seal(it.password)).put("phrase", SecretBox.seal(it.passphrase))
+        val cloud = when (val config = value.cloud) {
+            is CloudConfig -> JSONObject().put("folder", config.folder).put("user", config.username)
+                .put("password", SecretBox.seal(config.password)).put("phrase", SecretBox.seal(config.passphrase))
+            is GoogleDriveConfig -> JSONObject().put("provider", "googleDrive")
+                .put("account", SecretBox.seal(config.account)).put("phrase", SecretBox.seal(config.passphrase))
+            null -> null
         }
         val data = JSONObject().put("currency", value.currency.name)
             .put("key", value.marketKey.takeIf { it.isNotBlank() }?.let(SecretBox::seal))

@@ -21,10 +21,16 @@ data class StockSplit(
     override val deleted: Boolean = false,
     val quoteLink: QuoteLink? = null,
 ) : Entry {
-    init { require(id.isNotBlank() && portfolioId.isNotBlank() && listing.category != Category.BOND) }
+    init {
+        require(id.isNotBlank() && portfolioId.isNotBlank() && listing.category != Category.BOND && listing.category != Category.CRYPTO)
+    }
 }
 
 private val maxSplitCount = BigDecimal("999999999")
 private fun BigDecimal.isSplitCount() = signum() > 0 && this <= maxSplitCount && stripTrailingZeros().scale() <= 0
 
-internal val Lot.availableOn get() = quantityAsOf ?: purchased
+internal val Lot.availableOn: LocalDate
+    get() {
+        val recorded = quantityAsOf ?: purchased
+        return if (legacyCrypto == null) recorded else minOf(recorded, LocalDate.now())
+    }

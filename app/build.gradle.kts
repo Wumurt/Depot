@@ -12,8 +12,8 @@ android {
         applicationId = "ru.depot"
         minSdk = 28
         targetSdk = 35
-        versionCode = 18
-        versionName = "1.6.1"
+        versionCode = 20
+        versionName = "1.7.1"
     }
 
     buildFeatures { compose = true }
@@ -35,6 +35,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("com.google.code.gson:gson:2.11.0")
+    implementation("com.google.android.gms:play-services-auth:21.5.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.1")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20180813")

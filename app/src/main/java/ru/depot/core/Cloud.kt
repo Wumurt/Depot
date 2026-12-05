@@ -51,6 +51,10 @@ object CloudCipher {
     }
 }
 
+sealed interface CloudConnection {
+    val passphrase: String
+}
+
 data class CloudDocument(val bytes: ByteArray, val etag: String)
 
 interface CloudRemote {
