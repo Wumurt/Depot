@@ -32,7 +32,7 @@ internal fun PortfolioPage(data: DepotData, model: DepotViewModel, id: String?) 
     }
     Panel(Modifier.fillMaxWidth()) {
         Copy("Стоимость портфеля", 13, Muted)
-        Copy(valuation(result.gross, fx, result.missingValues, result.assetItems), 30, bold = true, mono = true)
+        FittedAmount(valuation(result.gross, fx, result.missingValues, result.assetItems), preferredSize = 30)
         if (performance.total > 0) PortfolioReturnLine(performance, fx)
         if (result.debt.signum() > 0 || result.missingDebts > 0) {
             KeyValue("Долги по бумагам", valuation(result.debt, fx, result.missingDebts, 0, net = true))

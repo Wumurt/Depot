@@ -24,6 +24,16 @@ class ReleaseUpdateTest {
         assertNull(check(state = "starter"))
         assertNull(check(size = 0))
         assertNull(check(origin = "https://example.org"))
+        assertNull(check(digest = "sha256:abcd"))
+        assertNull(check(size = Int.MAX_VALUE))
+    }
+
+    @Test fun includesExactAssetUrlSizeAndDigestForTheInAppDownload() {
+        val update = requireNotNull(check(repository = "Wumurt/Depot", size = 1234))
+        assertEquals("depot_2026-11-30_1.6.0.apk", update.apk.name)
+        assertEquals("https://github.com/Wumurt/Depot/releases/download/v1.6.0/depot_2026-11-30_1.6.0.apk", update.apk.url)
+        assertEquals(1234L, update.apk.size)
+        assertEquals("a".repeat(64), update.apk.sha256)
     }
 
     @Test fun acceptsGitHubRepositoryCasingWithAnExactDownloadPath() {
@@ -71,11 +81,12 @@ class ReleaseUpdateTest {
         repository: String = "Wumurt/depot",
         downloadPath: String = "releases/download",
         urlSuffix: String = "",
+        digest: String = "sha256:" + "a".repeat(64),
     ): ReleaseUpdate? = GitHubReleases {
         val json = """{
             "tag_name": "$tag", "draft": $draft, "prerelease": $prerelease,
             "html_url": "https://example.org/untrusted-page",
-            "assets": [{"name": "$name", "state": "$state", "size": $size,
+            "assets": [{"name": "$name", "state": "$state", "size": $size, "digest": "$digest",
                 "browser_download_url": "$origin/$repository/$downloadPath/$tag/$name$urlSuffix"}]
         }"""
         Reply(200, json.encodeToByteArray())

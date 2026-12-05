@@ -12,8 +12,8 @@ android {
         applicationId = "ru.depot"
         minSdk = 28
         targetSdk = 35
-        versionCode = 20
-        versionName = "1.7.1"
+        versionCode = 24
+        versionName = "1.9.0"
     }
 
     buildFeatures { compose = true }
@@ -30,6 +30,7 @@ kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarg
 
 dependencies {
     implementation("androidx.activity:activity-compose:1.8.2")
+    implementation("androidx.core:core:1.13.1")
     implementation("androidx.compose.foundation:foundation:1.7.6")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.3")
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.3")

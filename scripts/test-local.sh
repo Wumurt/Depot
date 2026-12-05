@@ -14,7 +14,8 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 mapfile -t core < <(find app/src/main/java/ru/depot/core -name '*.kt' | sort)
 mapfile -t tests < <(find app/src/test -name '*Test.kt' | sort)
-compile_kotlin -classpath "$stdlib:$json:$gson:$junit" "${core[@]}" "${tests[@]}" scripts/LocalTests.kt -d "$work/tests.jar"
+compile_kotlin -classpath "$stdlib:$json:$gson:$junit" "${core[@]}" app/src/main/java/ru/depot/ui/AmountFit.kt \
+    "${tests[@]}" scripts/LocalTests.kt -d "$work/tests.jar"
 suites=()
 for source in "${tests[@]}"; do
     suites+=("ru.depot.$(basename "$source" .kt)")

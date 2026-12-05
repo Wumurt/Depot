@@ -156,7 +156,7 @@ internal fun CapitalAnalysisPage(data: DepotData, portfolioId: String?, model: D
             Copy(if (portfolio == null) "Стоимость активов" else "Открытые позиции", 13, Muted, modifier = Modifier.weight(1f))
             Tag(fx.name)
         }
-        Copy(valuation(result.gross, fx, result.missingValues, result.assetItems), 30, bold = true, mono = true)
+        FittedAmount(valuation(result.gross, fx, result.missingValues, result.assetItems), preferredSize = 30)
         if (portfolio != null) {
             KeyValue("Себестоимость остатка", valuation(result.cost, fx, result.missingCosts, result.assetItems))
             PortfolioReturnLine(performance, fx, showDetails = true)

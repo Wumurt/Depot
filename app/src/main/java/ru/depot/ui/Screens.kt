@@ -27,10 +27,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.depot.R
@@ -154,6 +156,7 @@ private fun DepotContent(data: DepotData, model: DepotViewModel) {
                             brokerPicker.launch(arrayOf("*/*"))
                         }
                         Page.SETTINGS -> SettingsPage(data, model)
+                        Page.APP_UPDATE -> AppUpdatePage(model)
                         Page.PROPERTY_CATEGORIES -> PropertyCategoriesPage(data.book, model)
                         Page.PROPERTY_CATEGORY_FORM -> {
                             val category = data.book.activePropertyCategories.find { it.id == route.id }
@@ -162,7 +165,7 @@ private fun DepotContent(data: DepotData, model: DepotViewModel) {
                         }
                         Page.CLOUD -> CloudForm(data.settings.cloud as? CloudConfig, model)
                         Page.GOOGLE_DRIVE -> GoogleDriveForm(data.settings.cloud as? GoogleDriveConfig, model)
-                        Page.KEY -> KeyForm(data.settings.marketKey, model)
+                        Page.KEY -> KeyForm(data.settings.tiingoKey, data.settings.marketKey, model)
                         Page.CURRENCY -> CurrencyPage(data.settings.currency, model)
                         Page.ASSET_GROUPS -> AssetGroupsList(data.book, data.settings.orderControl, model, reorder)
                         Page.ASSET_GROUP_FORM -> AssetGroupForm(data.book, route.id, model)
@@ -194,6 +197,7 @@ private fun titleFor(route: Route) = when (route.page) {
     Page.LOT_IMPORT -> "Импорт покупок"
     Page.BROKER_IMPORT -> "Брокерский отчёт"
     Page.SETTINGS -> "Настройки"
+    Page.APP_UPDATE -> "Обновление Depot"
     Page.PROPERTY_CATEGORIES -> "Категории имущества"
     Page.PROPERTY_CATEGORY_FORM -> if (route.id == null) "Новая категория" else "Редактирование категории"
     Page.CLOUD -> "Синхронизация WebDAV"
@@ -357,9 +361,9 @@ private fun Hero(result: Summary, fx: Fx) {
                 Box(Modifier.size(7.dp).clip(RoundedCornerShape(9.dp)).background(Lime))
                 Copy("ЧИСТЫЙ КАПИТАЛ", 11, Lime, bold = true)
             }
-            Copy(
+            FittedAmount(
                 valuation(result.net, fx, result.missingValues + result.missingDebts, result.items, net = true),
-                if (amount(result.net, fx).length >= 18) 28 else 36, Color.White, bold = true, mono = true,
+                preferredSize = 36, color = Color.White, minimumSize = 18,
             )
             Copy("Стоимость активов за вычетом долгов", 13, colors.caption)
             if (result.items > 0) {
@@ -371,16 +375,36 @@ private fun Hero(result: Summary, fx: Fx) {
 
 @Composable
 private fun ValuePair(result: Summary, fx: Fx, expandedDebt: Boolean? = null, toggle: ((Boolean) -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Metric("Активы", valuation(result.gross, fx, result.missingValues, result.assetItems), IconId.BOX,
-            Modifier.weight(1f).fillMaxHeight(), expanded = expandedDebt == false, onTap = toggle?.let { { it(false) } })
-        Metric("Долги", valuation(result.debt, fx, result.missingDebts, 0, net = true), IconId.DOCUMENT,
-            Modifier.weight(1f).fillMaxHeight(), warm = true, expanded = expandedDebt == true, onTap = toggle?.let { { it(true) } })
+    val assets = valuation(result.gross, fx, result.missingValues, result.assetItems)
+    val debts = valuation(result.debt, fx, result.missingDebts, 0, net = true)
+    val spacing = 10.dp
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val tileWidth = with(density) { (constraints.maxWidth - spacing.roundToPx()) / 2 - 2 * PanelPadding.roundToPx() }
+        val sharedSize = remember(measurer, assets, debts, tileWidth) {
+            fittingAmountSize(20, 12, tileWidth) { size ->
+                maxOf(measurer.amountWidth(assets, size), measurer.amountWidth(debts, size))
+            }
+        }
+        val cards: @Composable (Modifier, Int?) -> Unit = { modifier, size ->
+            Metric("Активы", assets, IconId.BOX, modifier, numberSize = size, expanded = expandedDebt == false,
+                onTap = toggle?.let { { it(false) } })
+            Metric("Долги", debts, IconId.DOCUMENT, modifier, numberSize = size, warm = true, expanded = expandedDebt == true,
+                onTap = toggle?.let { { it(true) } })
+        }
+        if (sharedSize == null) {
+            Column(verticalArrangement = Arrangement.spacedBy(spacing)) { cards(Modifier.fillMaxWidth(), null) }
+        } else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(spacing)) {
+                cards(Modifier.weight(1f), sharedSize)
+            }
+        }
     }
 }
 
 @Composable
-private fun Metric(title: String, value: String, icon: IconId, modifier: Modifier, warm: Boolean = false,
+private fun Metric(title: String, value: String, icon: IconId, modifier: Modifier, numberSize: Int?, warm: Boolean = false,
                    expanded: Boolean = false, onTap: (() -> Unit)? = null) {
     Panel(modifier, color = if (warm) WarmSurface else Surface, onClick = onTap) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -388,7 +412,8 @@ private fun Metric(title: String, value: String, icon: IconId, modifier: Modifie
             Copy(title, 12, Muted, bold = true, modifier = Modifier.weight(1f))
             if (onTap != null) Mark(if (expanded) IconId.UP else IconId.DOWN, Muted, 16)
         }
-        Copy(value, if (value.length > 16) 16 else 20, bold = true, mono = true)
+        if (numberSize == null) FittedAmount(value, preferredSize = 20)
+        else Copy(value, numberSize, bold = true, mono = true, maxLines = 1)
     }
 }
 
@@ -587,7 +612,11 @@ private fun SettingsPage(data: DepotData, model: DepotViewModel) {
     AssetRow("Валюта отображения", "Курсы Банка России", data.settings.currency.name, null, IconId.REFRESH) {
         model.go(Page.CURRENCY)
     }
-    AssetRow("Котировки Twelve Data", if (data.settings.marketKey.isNotEmpty()) "Ключ сохранён" else "Введите ключ вашего аккаунта",
+    val providers = listOfNotNull(
+        "Tiingo".takeIf { data.settings.tiingoKey.isNotBlank() },
+        "Twelve Data".takeIf { data.settings.marketKey.isNotBlank() },
+    )
+    AssetRow("Зарубежные котировки", providers.joinToString(" · ").ifBlank { "Подключить Tiingo или Twelve Data" },
         "", null, IconId.KEY) { model.go(Page.KEY) }
     val cloudStatus = if (synced == 0L) "Ожидается первая синхронизация"
         else "Обновлено ${Instant.ofEpochMilli(synced).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM, HH:mm", Russian))}"
@@ -672,6 +701,7 @@ private fun Empty(title: String, details: String, icon: IconId, action: String, 
 internal fun feedName(feed: Feed): String = when (feed) {
     Feed.MOEX -> "Мосбиржа"
     Feed.TWELVE -> "Twelve Data"
+    Feed.TIINGO -> "Tiingo"
     Feed.MANUAL -> "Ручная бумага"
 }
 

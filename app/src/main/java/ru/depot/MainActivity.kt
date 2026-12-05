@@ -7,6 +7,7 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -19,6 +20,8 @@ import ru.depot.data.ReleaseUpdates
 import ru.depot.ui.DepotScreen
 import ru.depot.ui.DepotViewModel
 
+internal const val showReleaseUpdateAction = "ru.depot.SHOW_RELEASE_UPDATE"
+
 class MainActivity : ComponentActivity() {
     private lateinit var model: DepotViewModel
 
@@ -26,12 +29,19 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         model = ViewModelProvider(this)[DepotViewModel::class.java]
+        if (savedInstanceState == null && intent.action == showReleaseUpdateAction) model.showReleaseUpdate()
         setContent {
             DepotScreen(model) { dark ->
                 val bars = if (dark) SystemBarStyle.dark(0) else SystemBarStyle.light(0, 0)
                 enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == showReleaseUpdateAction) model.showReleaseUpdate()
     }
 
     override fun onStart() {

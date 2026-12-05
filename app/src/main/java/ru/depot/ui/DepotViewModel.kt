@@ -25,7 +25,7 @@ enum class Tab(val title: String, val icon: IconId) {
 
 enum class Page {
     TABS, ADD, PORTFOLIO, PORTFOLIO_FORM, PROPERTY_FORM, ACCOUNT_FORM, LOT_FORM, LOT_BATCH, LOT_IMPORT, BROKER_IMPORT,
-    SETTINGS, CLOUD, GOOGLE_DRIVE, KEY, CURRENCY, PROPERTY_CATEGORIES, PROPERTY_CATEGORY_FORM, ASSET_GROUPS, ASSET_GROUP, ASSET_GROUP_FORM, ASSET_GROUP_ADD,
+    SETTINGS, APP_UPDATE, CLOUD, GOOGLE_DRIVE, KEY, CURRENCY, PROPERTY_CATEGORIES, PROPERTY_CATEGORY_FORM, ASSET_GROUPS, ASSET_GROUP, ASSET_GROUP_FORM, ASSET_GROUP_ADD,
     HOLDING, OPERATIONS, SALE_FORM, SPLITS, ANALYTICS, DEBT_DETAILS, QUOTE_ISSUES, PURCHASE_COSTS,
 }
 
@@ -42,7 +42,9 @@ class DepotViewModel(app: Application, private val savedState: SavedStateHandle)
         private set
     var route by mutableStateOf(savedImport?.let {
         Route(if (it.getBoolean("broker")) Page.BROKER_IMPORT else Page.LOT_IMPORT, portfolio = it.getString("portfolio"))
-    } ?: Route())
+    } ?: if (savedState.get<Boolean>("showUpdatePage") == true && releaseUpdates.update.value != null) {
+        Route(Page.APP_UPDATE)
+    } else Route())
         private set
     private val history = mutableListOf<Route>().apply {
         if (savedImport?.getBoolean("fromPortfolio") == true) {
@@ -71,6 +73,7 @@ class DepotViewModel(app: Application, private val savedState: SavedStateHandle)
 
     private var foreground: Job? = null
     private var priceJob: Job? = null
+    private var updateDownload: Job? = null
 
     fun onForeground() {
         viewModelScope.launch { quietly { releaseUpdates.check() } }
@@ -86,6 +89,20 @@ class DepotViewModel(app: Application, private val savedState: SavedStateHandle)
         releaseUpdates.notificationPermissionAsked()
         viewModelScope.launch { quietly { releaseUpdates.check() } }
     }
+
+    internal fun showReleaseUpdate() {
+        if (route.page != Page.APP_UPDATE) go(Page.APP_UPDATE)
+    }
+
+    internal fun downloadRelease(release: ReleaseUpdate, cachedOnly: Boolean = false) {
+        if (updateDownload?.isActive == true) return
+        updateDownload = viewModelScope.launch {
+            if (cachedOnly) releaseUpdates.restoreDownload(release)
+            else releaseUpdates.download(release)
+        }
+    }
+
+    internal fun cancelReleaseDownload() { updateDownload?.cancel() }
 
     fun checkForUpdate() {
         if (checkingUpdates) return
@@ -108,6 +125,7 @@ class DepotViewModel(app: Application, private val savedState: SavedStateHandle)
         this.tab = tab
         history.clear()
         route = Route()
+        savedState["showUpdatePage"] = false
     }
 
     fun go(page: Page, id: String? = null, portfolio: String? = null, security: String? = null) {
@@ -119,6 +137,7 @@ class DepotViewModel(app: Application, private val savedState: SavedStateHandle)
         if (route.page == Page.GOOGLE_DRIVE && page != Page.GOOGLE_DRIVE) drivePhrase = ""
         if (page.isFileImport || route.page.isFileImport) clearPortfolioImport()
         route = Route(page, id, portfolio, addLot, security)
+        savedState["showUpdatePage"] = page == Page.APP_UPDATE
         if (page.isFileImport) {
             savedState["portfolioImport"] = Bundle().apply {
                 putString("portfolio", portfolio)
@@ -135,6 +154,7 @@ class DepotViewModel(app: Application, private val savedState: SavedStateHandle)
         route = if (previous.page == Page.HOLDING && data.value.book.tradeReport(previous.portfolio).openLots.none {
                 it.lot.id == previous.id || it.instrumentKey == previous.security
             }) history.removeLastOrNull() ?: Route() else previous
+        savedState["showUpdatePage"] = route.page == Page.APP_UPDATE
     }
 
     private fun clearPortfolioImport() {
@@ -363,10 +383,10 @@ class DepotViewModel(app: Application, private val savedState: SavedStateHandle)
         viewModelScope.launch { quietly { repo.refresh(false) } }
     }
 
-    fun key(value: String) = action("Ключ обновлён") {
-        repo.marketKey(value)
+    fun marketKeys(tiingo: String, twelve: String) = action("Ключи котировок сохранены") {
+        repo.marketKeys(tiingo, twelve)
         back()
-        if (value.isNotBlank()) viewModelScope.launch { quietly { repo.refresh(true) } }
+        if (tiingo.isNotBlank() || twelve.isNotBlank()) viewModelScope.launch { quietly { repo.refresh(true) } }
     }
 
     fun propertySort(sort: PropertySort) = action { repo.propertySort(sort) }

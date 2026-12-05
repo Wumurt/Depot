@@ -46,6 +46,97 @@ class RemoteTest {
         assertTrue(quote.isPreviousClose)
     }
 
+    @Test fun moscowPortfolioUsesOneAnonymousAlorRequestForTenStocks() {
+        val symbols = listOf("LKOH", "SBER", "GAZP", "YDEX", "TATN", "T", "NVTK", "GMKN", "OZON", "X5")
+        val listings = symbols.map(::rubleStock)
+        val requests = mutableListOf<Request>()
+        val api = QuoteSources(Http { request ->
+            requests += request
+            val rows = symbols.joinToString(",") { symbol ->
+                """{"symbol":"$symbol","exchange":"MOEX","last_price":283.02,"last_price_timestamp":1796485668}"""
+            }
+            Reply(200, "[$rows]".encodeToByteArray())
+        })
+        val result = api.moexQuotes(listings, java.time.LocalDate.parse("2026-12-01")).prices
+        assertEquals(listings.toSet(), result.keys)
+        assertEquals(1, requests.size)
+        val request = requests.single()
+        assertTrue(request.headers.isEmpty())
+        val uri = java.net.URI(request.url)
+        assertEquals("api.alor.ru", uri.host)
+        assertEquals("/md/v2/Securities/" + symbols.joinToString(",") { "MOEX:$it" } + "/quotes", uri.path)
+        assertEquals(Money("283.02".toBigDecimal(), Fx.RUB), result.getValue(listings.first()).money)
+    }
+
+    @Test fun issBatchReceivesOnlyMissingListingsAndKeepsTheirBoardAndCurrency() {
+        val sber = rubleStock("SBER")
+        val gazp = rubleStock("GAZP")
+        val lkoh = rubleStock("LKOH")
+        val requests = mutableListOf<java.net.URI>()
+        val api = QuoteSources(Http { request ->
+            val uri = java.net.URI(request.url)
+            requests += uri
+            val body = if (uri.host == "api.alor.ru") {
+                """[{"symbol":"SBER","exchange":"MOEX","last_price":283.02,"last_price_timestamp":1796485668},
+                    {"symbol":"GAZP","exchange":"SPBX","last_price":90,"last_price_timestamp":1796485668}]"""
+            } else {
+                """{"securities":{"columns":["SECID","BOARDID","CURRENCYID","PREVPRICE","PREVDATE"],
+                    "data":[["GAZP","TQBR","SUR",120.4,"2026-12-04"],["LKOH","TQBR","USD",55,"2026-12-04"]]},
+                    "marketdata":{"columns":["SECID","BOARDID","LAST","TRADEDATE"],
+                    "data":[["GAZP","TQBR",122.55,"2026-12-05"],["LKOH","TQBR",56,"2026-12-05"]]}}"""
+            }
+            Reply(200, body.encodeToByteArray())
+        })
+        val result = api.moexQuotes(listOf(sber, gazp, lkoh), java.time.LocalDate.parse("2026-12-01")).prices
+        assertEquals(listOf("api.alor.ru", "iss.moex.com"), requests.map { it.host })
+        assertEquals("/iss/engines/stock/markets/shares/boards/TQBR/securities.json", requests.last().path)
+        assertTrue(requests.last().query.contains("securities=GAZP,LKOH"))
+        assertEquals(Money("122.55".toBigDecimal(), Fx.RUB), result.getValue(gazp).money)
+        assertEquals(setOf(sber, gazp), result.keys)
+    }
+
+    @Test fun alorRateLimitDoesNotBlockIssOrUseAnUnverifiedCurrency() {
+        val sber = rubleStock("SBER")
+        val fund = Listing("AKMM", "AKMM", "RU000A104X08", Fx.USD, Feed.MOEX, "TQTD", Category.FUND, "shares")
+        val requests = mutableListOf<java.net.URI>()
+        val api = QuoteSources(Http { request ->
+            val uri = java.net.URI(request.url)
+            requests += uri
+            Reply(if (uri.host == "api.alor.ru") 429 else 503, byteArrayOf())
+        })
+        val result = api.moexQuotes(listOf(sber, fund), java.time.LocalDate.parse("2026-12-01"))
+        assertTrue(result.prices.isEmpty())
+        assertTrue(result.lookupCandidates.isEmpty())
+        assertFalse(requests.first().path.contains("AKMM"))
+        assertEquals(listOf("api.alor.ru", "iss.moex.com", "iss.moex.com"), requests.map { it.host })
+    }
+
+    @Test fun lookupAndLinkUseAlorWhenIssIsUnreachable() {
+        val listing = Listing("AKMM", "AKMM", "RU000A104X08", Fx.RUB, category = Category.FUND)
+        val api = QuoteSources(Http { request ->
+            val uri = java.net.URI(request.url)
+            if (uri.host == "iss.moex.com") return@Http Reply(503, byteArrayOf())
+            val data = when (uri.path) {
+                "/md/v2/Securities" -> {
+                    assertTrue(uri.query.contains("query=RU000A104X08"))
+                    """[
+                        {"symbol":"AKMM","exchange":"SPBX","market":"SPBX","type":"MF","currency":"RUB","ISIN":"RU000A104X08","board":"SPBX","primaryBoard":"SPBX"},
+                        {"symbol":"AKMM","exchange":"MOEX","market":"FOND","type":"MF","currency":"RUB","ISIN":"RU000A104X08","board":"TQBR","primaryBoard":"TQBR"}
+                    ]"""
+                }
+                "/md/v2/Securities/MOEX:AKMM/quotes" ->
+                    """[{"symbol":"AKMM","exchange":"MOEX","last_price":183.04,"last_price_timestamp":1796485659}]"""
+                else -> throw AssertionError("Unexpected path: ${uri.path}")
+            }
+            Reply(200, data.encodeToByteArray())
+        })
+        val (resolved, quote) = api.resolveMoexQuote(listing)!!
+        assertEquals(listing.copy(feed = Feed.MOEX, board = "TQBR", market = "shares"), resolved)
+        assertEquals(Money("183.04".toBigDecimal(), Fx.RUB), quote.money)
+    }
+
+    private fun rubleStock(symbol: String) = Listing(symbol, symbol, "", Fx.RUB, Feed.MOEX, "TQBR", market = "shares")
+
     @Test fun foreignIsinQueriesTheExactIdentifierAndRejectsAnExplicitMismatch() {
         val api = QuoteSources(Http { request ->
             assertEquals("api.twelvedata.com", java.net.URI(request.url).host)

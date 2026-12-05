@@ -121,7 +121,7 @@ class PortfolioImport private constructor(
             if (isin.isNotEmpty() && !validIsin(isin)) row.fail("isin", "проверьте код ISIN")
             val currency = row.currency() ?: defaultCurrency
             val feed = row.string("feed")?.let { value ->
-                Feed.entries.firstOrNull { it.name == value } ?: row.fail("feed", "ожидается MANUAL, MOEX или TWELVE")
+                Feed.entries.firstOrNull { it.name == value } ?: row.fail("feed", "ожидается MANUAL, MOEX, TWELVE или TIINGO")
             } ?: Feed.MANUAL
             val board = row.string("board", required = feed != Feed.MANUAL)?.uppercase(Locale.ROOT).orEmpty()
             if (board.isNotEmpty() && (feed == Feed.MANUAL || !codePattern.matches(board))) {

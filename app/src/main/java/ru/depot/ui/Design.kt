@@ -5,6 +5,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -31,7 +33,9 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -201,15 +205,37 @@ internal fun Copy(
     mono: Boolean = false,
     maxLines: Int = Int.MAX_VALUE,
 ) {
-    BasicText(text, modifier, style = TextStyle(
-        color = color,
-        fontSize = size.sp,
-        lineHeight = (size * 1.32f).sp,
-        fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal,
-        fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default,
-        letterSpacing = if (size >= 24) (-0.5).sp else 0.sp,
-    ), maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+    BasicText(text, modifier, style = copyStyle(size, color, bold, mono), maxLines = maxLines, overflow = TextOverflow.Ellipsis)
 }
+
+private fun copyStyle(size: Int, color: Color, bold: Boolean, mono: Boolean) = TextStyle(
+    color = color,
+    fontSize = size.sp,
+    lineHeight = (size * 1.32f).sp,
+    fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal,
+    fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default,
+    letterSpacing = if (size >= 24) (-0.5).sp else 0.sp,
+)
+
+internal fun TextMeasurer.amountWidth(text: String, size: Int): Int =
+    measure(text, copyStyle(size, Color.Unspecified, bold = true, mono = true), softWrap = false, maxLines = 1).size.width
+
+@Composable
+internal fun FittedAmount(text: String, preferredSize: Int, color: Color = Ink, minimumSize: Int = 14) {
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val width = constraints.maxWidth
+        val size = remember(measurer, text, preferredSize, minimumSize, width) {
+            fittingAmountSize(preferredSize, minimumSize, width) { measurer.amountWidth(text, it) }
+        }
+        // Keep the full amount readable even when its minimum size exceeds the viewport.
+        val modifier = if (size == null) Modifier.horizontalScroll(rememberScrollState()) else Modifier
+        BasicText(text, modifier, style = copyStyle(size ?: minimumSize, color, bold = true, mono = true),
+            softWrap = false, maxLines = 1)
+    }
+}
+
+internal val PanelPadding = 16.dp
 
 @Composable
 internal fun Panel(
@@ -221,7 +247,7 @@ internal fun Panel(
     val shape = RoundedCornerShape(24.dp)
     val action = if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick)
     Column(
-        modifier.clip(shape).background(color).border(1.dp, Line, shape).then(action).padding(16.dp),
+        modifier.clip(shape).background(color).border(1.dp, Line, shape).then(action).padding(PanelPadding),
         verticalArrangement = Arrangement.spacedBy(8.dp), content = content,
     )
 }

@@ -131,9 +131,13 @@ class WebDavRemote(private val http: Http, private val config: CloudConfig) : Cl
     })
 }
 
-class QuoteSources(private val http: Http) {
+internal data class MoexQuoteBatch(val prices: Map<Listing, Quote>, val lookupCandidates: Set<Listing>)
+
+class QuoteSources(private val http: Http, tiingoKey: String = "") {
+    internal val tiingo = TiingoMarket(http, tiingoKey)
     private val moex = "https://iss.moex.com/iss"
     private val twelve = "https://api.twelvedata.com"
+    private val alor = "https://api.alor.ru/md/v2"
 
     fun rates() = MarketParsers.rates(get("https://www.cbr.ru/scripts/XML_daily.asp"))
 
@@ -146,6 +150,16 @@ class QuoteSources(private val http: Http) {
 
     fun moexLookup(query: String): List<Listing> {
         val text = query.trim()
+        if (text.isEmpty()) return emptyList()
+        return try {
+            issLookup(text)
+        } catch (error: IOException) {
+            val url = "$alor/Securities?query=${text.encoded()}&limit=12&format=Heavy"
+            quoteResponse { MarketParsers.alorListings(get(url).decodeToString(), text) } ?: throw error
+        }
+    }
+
+    private fun issLookup(text: String): List<Listing> {
         val payload = get("$moex/securities.json?q=${text.encoded()}&iss.meta=off&iss.only=securities").decodeToString()
         val hits = MarketParsers.moexSearch(payload, text)
         val exact = hits.filter { it.symbol.equals(text, true) }
@@ -171,7 +185,12 @@ class QuoteSources(private val http: Http) {
     fun resolveMoexQuote(listing: Listing): Pair<Listing, Quote>? {
         val direct = moexEquivalent(listing) ?: return null
         if (listing.feed == Feed.MOEX && listing.moexPath() == direct.moexPath()) return null
-        val price = quote(direct, "") ?: return null
+        val price = try {
+            quote(direct, "")
+        } catch (error: IOException) {
+            if (!direct.alorQuoteSupported) throw error
+            quoteResponse { alorQuotes(listOf(direct))[direct] } ?: throw error
+        } ?: return null
         return direct to price
     }
 
@@ -191,6 +210,11 @@ class QuoteSources(private val http: Http) {
             if (!MarketParsers.matchesMoexSecurity(security, direct)) throw IOException("Мосбиржа не подтвердила бумагу")
             return moexSplitTerms(direct, from, through)
         }
+        if (tiingo.configured && listing.canUseTiingo) {
+            if (listing.feed == Feed.TIINGO || key.isBlank()) return tiingo.splits(listing, from, through)
+            quoteResponse { tiingo.splits(listing, from, through) }?.let { return it }
+        }
+        if (listing.feed == Feed.TIINGO) throw IOException("Для поиска сплитов укажите ключ Tiingo")
         if (listing.feed != Feed.TWELVE || listing.isMoexAlias || listing.board.isBlank()) {
             throw IOException("Источник сплитов для этой бумаги недоступен")
         }
@@ -204,8 +228,47 @@ class QuoteSources(private val http: Http) {
         return MarketParsers.moexSplits(response.decodeToString(), listing, from, through)
     }
 
+    internal fun moexQuotes(listings: List<Listing>, freshSince: LocalDate): MoexQuoteBatch {
+        val prices = mutableMapOf<Listing, Quote>()
+        val lookup = mutableSetOf<Listing>()
+        val eligible = listings.filter { it.alorQuoteSupported }
+        for (batch in eligible.chunked(30)) {
+            val quotes = quoteResponse { alorQuotes(batch) } ?: break
+            prices.putAll(quotes)
+        }
+        val remaining = listings.filter { listing -> prices[listing]?.day?.let { it < freshSince } ?: true }
+        for ((path, group) in remaining.groupBy { it.moexBoardPath() }) {
+            for (batch in group.chunked(30)) {
+                val symbols = batch.distinctBy(Listing::symbol).joinToString(",") { it.symbol.encoded() }
+                val url = "$moex/$path.json?securities=$symbols&iss.meta=off&iss.only=securities,marketdata"
+                val quotes = quoteResponse { MarketParsers.moexQuotes(get(url).decodeToString(), batch) } ?: break
+                for (listing in batch) {
+                    val current = prices[listing]
+                    val next = quotes[listing]
+                    if (next != null && (current == null || next.day > current.day)) prices[listing] = next
+                    if (prices[listing]?.day?.let { it >= freshSince } != true) lookup += listing
+                }
+            }
+        }
+        return MoexQuoteBatch(prices, lookup)
+    }
+
+    private fun alorQuotes(batch: List<Listing>): Map<Listing, Quote> {
+        val symbols = batch.distinctBy(Listing::symbol).joinToString(",") { "MOEX:${it.symbol.encoded()}" }
+        return MarketParsers.alorQuotes(get("$alor/Securities/$symbols/quotes").decodeToString(), batch)
+    }
+
+    private inline fun <T> quoteResponse(load: () -> T): T? = try {
+        load()
+    } catch (_: IOException) {
+        null
+    } catch (_: org.json.JSONException) {
+        null
+    }
+
     fun quote(listing: Listing, key: String): Quote? = when (listing.feed) {
         Feed.MANUAL -> null
+        Feed.TIINGO -> tiingo.quotes(listOf(listing))[listing]
         Feed.TWELVE -> if (key.isBlank()) null else {
             val response = get("$twelve/quote?symbol=${listing.symbol.encoded()}&mic_code=${listing.board.encoded()}",
                 twelveHeaders(key))
@@ -221,11 +284,16 @@ class QuoteSources(private val http: Http) {
         val start = day.minusDays(purchaseHistoryDays)
         return when (listing.feed) {
             Feed.MANUAL -> null
+            Feed.TIINGO -> tiingo.historicalClose(listing, day)
             Feed.MOEX -> {
                 val url = "$moex/history/${listing.moexPath()}?from=$start&till=$day&iss.meta=off&iss.only=history"
                 MarketParsers.moexHistoricalClose(get(url).decodeToString(), listing, day)
             }
             Feed.TWELVE -> {
+                if (tiingo.configured && listing.canUseTiingo) {
+                    if (key.isBlank()) return tiingo.historicalClose(listing, day)
+                    quoteResponse { tiingo.historicalClose(listing, day) }?.let { return it }
+                }
                 if (key.isBlank() || listing.category == Category.BOND) return null
                 val end = "${day}T23:59:59".encoded()
                 val url = "$twelve/time_series?symbol=${listing.symbol.encoded()}&mic_code=${listing.board.encoded()}" +
@@ -242,11 +310,17 @@ class QuoteSources(private val http: Http) {
         if (first > lastClosed || listing.board.isBlank()) return emptyMap()
         return when (listing.feed) {
             Feed.MANUAL -> emptyMap()
+            Feed.TIINGO -> tiingo.monthlyCloses(listing, first, lastClosed)
             Feed.MOEX -> moexMonthlyCloses(listing, first, lastClosed, splitDates)
             Feed.TWELVE -> {
                 if (listing.isMoexAlias) {
                     val direct = moexEquivalent(listing)
                     if (direct != null) return moexMonthlyCloses(direct, first, lastClosed, splitDates)
+                }
+                if (tiingo.configured && listing.canUseTiingo) {
+                    if (apiKey.isBlank()) return tiingo.monthlyCloses(listing, first, lastClosed)
+                    val prices = quoteResponse { tiingo.monthlyCloses(listing, first, lastClosed) }
+                    if (!prices.isNullOrEmpty()) return prices
                 }
                 if (apiKey.isBlank() || listing.category == Category.BOND) return emptyMap()
                 val end = "${lastClosed.atEndOfMonth()}T23:59:59".encoded()
@@ -301,10 +375,20 @@ class QuoteSources(private val http: Http) {
         }
     }
 
-    private fun Listing.moexPath(): String {
+    private fun Listing.moexPath() = "${moexBoardPath()}/${symbol.encoded()}.json"
+
+    private fun Listing.moexBoardPath(): String {
         val exchangeMarket = market.ifBlank { if (category == Category.BOND) "bonds" else "shares" }
-        return "engines/stock/markets/${exchangeMarket.encoded()}/boards/${board.encoded()}/securities/${symbol.encoded()}.json"
+        return "engines/stock/markets/${exchangeMarket.encoded()}/boards/${board.encoded()}/securities"
     }
+
+    // Alor's snapshot identifies an exchange and ticker, but has no board or currency field.
+    private val Listing.alorQuoteSupported: Boolean
+        get() = feed == Feed.MOEX && currency == Fx.RUB && market in setOf("", "shares") && when (board) {
+            "TQBR" -> category == Category.STOCK || category == Category.FUND
+            "TQTF", "TQIF" -> category == Category.FUND
+            else -> false
+        }
 
     private fun twelveLookup(query: String, key: String, isin: String = ""): List<Listing> {
         val response = get("$twelve/symbol_search?symbol=${query.encoded()}&outputsize=50", twelveHeaders(key))

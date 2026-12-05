@@ -19,6 +19,7 @@ import javax.crypto.spec.GCMParameterSpec
 data class Settings(
     val currency: Fx = Fx.RUB,
     val marketKey: String = "",
+    val tiingoKey: String = "",
     val cloud: CloudConnection? = null,
     val syncedAt: Long = 0,
     val theme: ThemeMode = ThemeMode.SYSTEM,
@@ -54,6 +55,7 @@ internal class DeviceVault(context: Context) {
         return Settings(
             currency = Fx.parse(source.optString("currency")) ?: Fx.RUB,
             marketKey = source.optString("key").takeIf { it.isNotBlank() }?.let(SecretBox::open).orEmpty(),
+            tiingoKey = source.optString("tiingoKey").takeIf { it.isNotBlank() }?.let(SecretBox::open).orEmpty(),
             cloud = cloud,
             syncedAt = source.optLong("synced"),
             theme = ThemeMode.fromStored(source.optString("theme")),
@@ -72,6 +74,7 @@ internal class DeviceVault(context: Context) {
         }
         val data = JSONObject().put("currency", value.currency.name)
             .put("key", value.marketKey.takeIf { it.isNotBlank() }?.let(SecretBox::seal))
+            .put("tiingoKey", value.tiingoKey.takeIf { it.isNotBlank() }?.let(SecretBox::seal))
             .put("cloud", cloud).put("synced", value.syncedAt)
             .put("theme", value.theme.name).put("orderControl", value.orderControl.name)
             .put("propertySort", value.propertySort.name).toString().encodeToByteArray()

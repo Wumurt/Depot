@@ -171,7 +171,9 @@ class DepotRepository(private val context: Context) {
     suspend fun propertySort(sort: PropertySort) = changeSettings { it.copy(propertySort = sort) }
     suspend fun orderControl(control: OrderControl) = changeSettings { it.copy(orderControl = control) }
     suspend fun theme(theme: ThemeMode) = changeSettings { it.copy(theme = theme) }
-    suspend fun marketKey(key: String) = changeSettings { it.copy(marketKey = key.trim()) }
+    suspend fun marketKeys(tiingo: String, twelve: String) {
+        changeSettings { it.copy(tiingoKey = tiingo.trim(), marketKey = twelve.trim()) }
+    }
     suspend fun cloud(config: CloudConfig?) = syncing.withLock {
         changeSettings { it.copy(cloud = config, syncedAt = 0) }
     }
@@ -191,14 +193,20 @@ class DepotRepository(private val context: Context) {
 
     suspend fun search(query: String): SearchResult = withContext(Dispatchers.IO) {
         initialize()
-        val sources = QuoteSources(HttpsClient())
-        val key = mutable.value.settings.marketKey
+        val settings = mutable.value.settings
+        val sources = QuoteSources(HttpsClient(), settings.tiingoKey)
         val moex = async { networkResult { sources.moexLookup(query) } }
-        val global = async { networkResult { sources.globalLookup(query, key) } }
+        val global = async {
+            val us = networkResult { sources.tiingo.lookup(query) }
+            if (us.getOrNull().isNullOrEmpty() && settings.marketKey.isNotBlank()) {
+                networkResult { sources.globalLookup(query, settings.marketKey) }
+            } else us
+        }
         val localResult = moex.await()
         val globalResult = global.await()
         SearchResult(combineListingResults(localResult.getOrDefault(emptyList()), globalResult.getOrDefault(emptyList())),
-            listOf(localResult, globalResult).count { it.isFailure }, key.isNotBlank())
+            listOf(localResult, globalResult).count { it.isFailure },
+            settings.marketKey.isNotBlank() || settings.tiingoKey.isNotBlank())
     }
 
     suspend fun stockSplits(portfolioId: String, listing: Listing): List<SplitTerms> = withContext(Dispatchers.IO) {
@@ -211,13 +219,15 @@ class DepotRepository(private val context: Context) {
         }.minOfOrNull(Lot::availableOn) ?: return@withContext emptyList()
         val today = LocalDate.now()
         if (earliest >= today) return@withContext emptyList()
-        QuoteSources(HttpsClient()).stockSplits(listing, earliest.plusDays(1), today, snapshot.settings.marketKey)
+        QuoteSources(HttpsClient(), snapshot.settings.tiingoKey)
+            .stockSplits(listing, earliest.plusDays(1), today, snapshot.settings.marketKey)
     }
 
     suspend fun historicalClose(listing: Listing, day: LocalDate): Quote? = withContext(Dispatchers.IO) {
         initialize()
-        val sources = QuoteSources(HttpsClient())
-        val key = mutable.value.settings.marketKey
+        val settings = mutable.value.settings
+        val sources = QuoteSources(HttpsClient(), settings.tiingoKey)
+        val key = settings.marketKey
         val original = if (listing.feed == Feed.MOEX) networkResult { sources.historicalClose(listing, day, key) } else null
         original?.getOrNull()?.let { return@withContext it }
         val direct = networkResult { sources.moexEquivalent(listing) }.getOrNull()
@@ -236,13 +246,20 @@ class DepotRepository(private val context: Context) {
             val frames = monthlyPortfolioFrames(snapshot.book, portfolioId, today)
             val target = portfolioHistoryCurrency(frames, currency)
             val closed = frames.filter { it.inventoryKnown && YearMonth.from(it.date) < now }
-            val sources = QuoteSources(HttpsClient())
+            val sources = QuoteSources(HttpsClient(), snapshot.settings.tiingoKey)
             val key = snapshot.settings.marketKey
             val requests = closed.flatMap { frame ->
                 frame.holdings.map { it.lot.listing to YearMonth.from(frame.date) }
             }.groupBy { it.first.key }.values.mapNotNull { series ->
                 val listing = series.first().first
-                if (listing.feed == Feed.MANUAL || listing.feed == Feed.TWELVE && !listing.isMoexAlias && key.isBlank()) null
+                val enabled = when (listing.feed) {
+                    Feed.MANUAL -> false
+                    Feed.MOEX -> true
+                    Feed.TIINGO -> sources.tiingo.configured
+                    Feed.TWELVE -> listing.isMoexAlias || key.isNotBlank() ||
+                        (sources.tiingo.configured && listing.canUseTiingo)
+                }
+                if (!enabled) null
                 else {
                     val splits = snapshot.book.splitsFor(portfolioId, listing).mapTo(hashSetOf()) { it.terms.date }
                     MonthlyRequest(listing.key, series.minOf { it.second }, series.maxOf { it.second }, splits) to listing
@@ -292,7 +309,7 @@ class DepotRepository(private val context: Context) {
             val snapshot = mutable.value
             val now = System.currentTimeMillis()
             if (!force && now - snapshot.market.refreshedAt < 30 * 60_000L) return@withLock null
-            val sources = QuoteSources(connection(network))
+            val sources = QuoteSources(connection(network), snapshot.settings.tiingoKey)
             val key = snapshot.settings.marketKey
             val staleBefore = LocalDate.now().minusDays(4)
             val fx = async { networkResult(sources::rates).getOrNull() }
@@ -300,12 +317,20 @@ class DepotRepository(private val context: Context) {
                 .filter { it.feed != Feed.MANUAL || it.canLookUpMoex }.distinct()
                 .sortedWith(compareBy(nullsFirst()) { snapshot.market.quotes[it.key]?.day })
             val priced = coroutineScope {
-                listings.groupBy { it.feed }.values.map { group ->
+                listings.groupBy { listing ->
+                    when {
+                        listing.canUseTiingo -> Feed.TIINGO
+                        else -> listing.feed
+                    }
+                }.map { (feed, group) ->
                     async {
+                        val batch = if (feed == Feed.MOEX) sources.moexQuotes(group, staleBefore) else null
+                        val usa = if (feed == Feed.TIINGO) sources.tiingo.quotes(group) else emptyMap()
                         group.mapNotNull { listing ->
                             ensureActive()
-                            val direct = if (listing.feed == Feed.MOEX) networkResult { sources.quote(listing, key) }.getOrNull() else null
-                            val resolved = if (direct == null || direct.day < staleBefore) {
+                            val direct = batch?.prices?.get(listing) ?: usa[listing]
+                            val shouldResolve = batch?.lookupCandidates?.contains(listing) ?: listing.canLookUpMoex
+                            val resolved = if (shouldResolve) {
                                 networkResult { sources.resolveMoexQuote(listing) }.getOrNull()
                                     ?.takeIf { direct == null || it.second.day > direct.day }
                             } else null

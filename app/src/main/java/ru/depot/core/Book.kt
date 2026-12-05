@@ -34,7 +34,7 @@ enum class Category(val title: String, val isProperty: Boolean = false) {
     val isSecurity get() = ordinal <= SECURITY.ordinal || this == CRYPTO
 }
 
-enum class Feed { MOEX, TWELVE, MANUAL }
+enum class Feed { MOEX, TWELVE, MANUAL, TIINGO }
 
 data class Money(val amount: BigDecimal, val currency: Fx) {
     init { require(amount.signum() >= 0 && amount.precision() <= 32 && amount.scale() in -16..24) }

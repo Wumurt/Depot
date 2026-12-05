@@ -131,8 +131,12 @@ internal class Trading(
     }
 
     private fun Listing.route() = Route(
-        if (feed == Feed.MOEX || isMoexAlias) Feed.MOEX.name else exactVenue(),
-        symbol.uppercase(Locale.ROOT), currency,
+        when {
+            feed == Feed.MOEX || isMoexAlias -> Feed.MOEX.name
+            canUseTiingo -> "US:${usListingBoard()}"
+            else -> exactVenue()
+        },
+        if (canUseTiingo) usTicker() else symbol.uppercase(Locale.ROOT), currency,
     )
 
     private fun Listing.normalizedIsin() = isin.trim().uppercase(Locale.ROOT)

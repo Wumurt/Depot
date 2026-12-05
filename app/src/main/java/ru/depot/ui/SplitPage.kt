@@ -191,9 +191,10 @@ private fun SplitSuggestions(
     select: (SplitTerms) -> Unit,
 ) {
     val marketKey = data.settings.marketKey
+    val tiingoKey = data.settings.tiingoKey
     var request by remember(portfolioId, listing.key) { mutableIntStateOf(0) }
-    var result by remember(portfolioId, listing.key, marketKey) { mutableStateOf<Result<List<SplitTerms>>?>(null) }
-    LaunchedEffect(portfolioId, listing, marketKey, request) {
+    var result by remember(portfolioId, listing.key, marketKey, tiingoKey) { mutableStateOf<Result<List<SplitTerms>>?>(null) }
+    LaunchedEffect(portfolioId, listing, marketKey, tiingoKey, request) {
         result = null
         result = try {
             Result.success(model.stockSplits(portfolioId, listing))
@@ -215,8 +216,8 @@ private fun SplitSuggestions(
     val available = suggestions.filterNot { it.date in appliedDays }.sortedByDescending(SplitTerms::date)
     when {
         loaded == null -> Copy("Загружаем сплиты…", 13, Muted)
-        loaded.isFailure && marketKey.isBlank() && listing.feed == Feed.TWELVE && !listing.isMoexAlias ->
-            Copy("Для поиска укажите ключ Twelve Data в настройках. Ниже можно добавить сплит вручную.", 13, Muted)
+        loaded.isFailure && marketKey.isBlank() && tiingoKey.isBlank() && listing.feed == Feed.TWELVE && !listing.isMoexAlias ->
+            Copy("Подключите источник в разделе «Зарубежные котировки» или добавьте сплит вручную.", 13, Muted)
         loaded.isFailure -> {
             val reason = loaded.exceptionOrNull()?.message?.takeIf { it.length < 120 && it.any { char -> char in 'А'..'я' } }
             Copy(listOfNotNull(reason ?: "Данные о сплитах недоступны.", "Событие можно добавить вручную.").joinToString(" "), 13, Muted)

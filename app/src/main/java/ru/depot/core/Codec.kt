@@ -18,10 +18,14 @@ object Codec {
     private const val depositContractVersion = 10
     private const val cryptoVersion = 11
     private const val cryptoPortfolioVersion = 12
+    private const val tiingoVersion = 13
     const val maxFileSize = 12 * 1024 * 1024
 
     fun encodeBook(book: Book): ByteArray {
         val version = when {
+            book.lots.any { it.listing.feed == Feed.TIINGO } || book.sales.any { it.listing.feed == Feed.TIINGO } ||
+                book.splits.any { it.listing.feed == Feed.TIINGO } ||
+                book.cashOperations.any { it.listing?.feed == Feed.TIINGO } -> tiingoVersion
             book.lots.any { it.listing.category == Category.CRYPTO } ||
                 book.sales.any { it.listing.category == Category.CRYPTO } -> cryptoPortfolioVersion
             book.properties.any { it.crypto != null } -> cryptoVersion
@@ -112,7 +116,7 @@ object Codec {
         require(bytes.size <= maxFileSize)
         val json = JSONObject(bytes.decodeToString())
         val version = json.getInt("version")
-        require(version in legacyVersion..cryptoPortfolioVersion) { "Обновите приложение, чтобы открыть эту версию книги активов" }
+        require(version in legacyVersion..tiingoVersion) { "Обновите приложение, чтобы открыть эту версию книги активов" }
         return Book(
             json.getJSONArray("portfolios").decode { Portfolio(id(), getString("name"), stamp(), deleted()) },
             json.getJSONArray("lots").decode {

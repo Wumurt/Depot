@@ -1,10 +1,13 @@
 package ru.depot.core
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.math.BigDecimal
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -93,10 +96,63 @@ object MarketParsers {
         return Listing(hit.symbol, hit.name, hit.isin, currency, Feed.MOEX, boardId, hit.category, market = board["MARKET"].orEmpty())
     }
 
-    fun moexQuote(response: String, listing: Listing): Quote? {
+    internal fun alorListings(response: String, query: String): List<Listing> {
+        val rows = JSONArray(response)
+        val byIsin = validIsin(query)
+        val candidates = (0 until rows.length()).mapNotNull { index ->
+            val row = rows.optJSONObject(index) ?: return@mapNotNull null
+            if (row.optString("exchange") != "MOEX" || row.optString("market") != "FOND") return@mapNotNull null
+            val board = row.optString("board")
+            if (board !in setOf("TQBR", "TQTF", "TQIF") || row.optString("primaryBoard") != board) return@mapNotNull null
+            val currency = Fx.parse(row.optString("currency"))
+            if (currency != Fx.RUB) return@mapNotNull null
+            val symbol = row.optString("symbol").takeIf(String::isNotBlank) ?: return@mapNotNull null
+            val isin = row.optString("ISIN").takeIf(::validIsin).orEmpty()
+            if (byIsin && !isin.equals(query, true)) return@mapNotNull null
+            val category = when (row.optString("type")) {
+                "CS", "PS", "DR" -> Category.STOCK.takeIf { board == "TQBR" }
+                "MF", "ETF" -> Category.FUND
+                else -> null
+            } ?: return@mapNotNull null
+            val name = row.optString("description").ifBlank { row.optString("shortName").ifBlank { symbol } }
+            Listing(symbol, name, isin, currency, Feed.MOEX, board, category, market = "shares")
+        }.distinctBy(Listing::key)
+        return candidates.filter { it.symbol.equals(query, true) }.ifEmpty { candidates }.take(6)
+    }
+
+    internal fun alorQuotes(response: String, listings: List<Listing>): Map<Listing, Quote> {
+        val rows = JSONArray(response)
+        val bySymbol = (0 until rows.length()).mapNotNull(rows::optJSONObject)
+            .filter { it.optString("exchange") == "MOEX" }.groupBy { it.optString("symbol") }
+        val moscow = ZoneId.of("Europe/Moscow")
+        return buildMap {
+            for (listing in listings) {
+                val row = bySymbol[listing.symbol]?.singleOrNull() ?: continue
+                val price = row.optString("last_price").decimal() ?: continue
+                val timestamp = row.optLong("last_price_timestamp").takeIf { it in 1..253402300799 } ?: continue
+                val day = Instant.ofEpochSecond(timestamp).atZone(moscow).toLocalDate()
+                price.asHistoricalQuote(listing.currency, day)?.let { put(listing, it) }
+            }
+        }
+    }
+
+    fun moexQuote(response: String, listing: Listing): Quote? = moexQuotes(response, listOf(listing))[listing]
+
+    internal fun moexQuotes(response: String, listings: List<Listing>): Map<Listing, Quote> {
         val obj = JSONObject(response)
-        val info = obj.moexSecurity(listing) ?: return null
-        val data = obj.table("marketdata").singleOrNull { it.matchesMoexRoute(listing) }.orEmpty()
+        val securities = obj.table("securities").groupBy { it["SECID"]?.uppercase(Locale.ROOT) }
+        val marketData = obj.table("marketdata").groupBy { it["SECID"]?.uppercase(Locale.ROOT) }
+        return buildMap {
+            for (listing in listings) {
+                val symbol = listing.symbol.uppercase(Locale.ROOT)
+                val info = securities[symbol].orEmpty().findMoexSecurity(listing) ?: continue
+                val data = marketData[symbol].orEmpty().singleOrNull { it.matchesMoexRoute(listing) }.orEmpty()
+                moexQuote(info, data, listing)?.let { put(listing, it) }
+            }
+        }
+    }
+
+    private fun moexQuote(info: Map<String, String>, data: Map<String, String>, listing: Listing): Quote? {
         val price = data["LAST"]?.decimal()?.takeIf { it.signum() > 0 }
         val liveDay = (data["TRADEDATE"] ?: data["SYSTIME"]).asDay()
         val live = price != null && liveDay != null
@@ -110,7 +166,7 @@ object MarketParsers {
             if (faceUnit != listing.currency) return null
             amount.movePointLeft(2).multiply(face).add(info["ACCRUEDINT"]?.decimal() ?: BigDecimal.ZERO)
         } else amount
-        return Quote(Money(monetary, listing.currency), day, !live)
+        return monetary.asHistoricalQuote(listing.currency, day)?.copy(isPreviousClose = !live)
     }
 
     internal fun matchesMoexSecurity(response: String, listing: Listing): Boolean =
@@ -165,7 +221,10 @@ object MarketParsers {
     }.sortedBy(SplitTerms::date)
 
     private fun JSONObject.moexSecurity(listing: Listing): Map<String, String>? =
-        table("securities").singleOrNull { it.matchesMoexRoute(listing) }?.takeIf { row ->
+        table("securities").findMoexSecurity(listing)
+
+    private fun List<Map<String, String>>.findMoexSecurity(listing: Listing): Map<String, String>? =
+        singleOrNull { it.matchesMoexRoute(listing) }?.takeIf { row ->
             row["CURRENCYID"]?.let(Fx::parse) == listing.currency &&
                 (listing.isin.isBlank() || listing.isin.equals(row["ISIN"], ignoreCase = true))
         }

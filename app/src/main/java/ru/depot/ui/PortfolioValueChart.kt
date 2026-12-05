@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import ru.depot.core.Feed
 import ru.depot.core.MonthlyPortfolioPoint
+import ru.depot.core.canUseTiingo
 import ru.depot.core.changeFrom
 import ru.depot.data.DepotData
 import ru.depot.data.PortfolioHistory
@@ -40,7 +41,7 @@ internal fun PortfolioValueChart(data: DepotData, portfolioId: String, model: De
     var history by remember(portfolioId, fx) { mutableStateOf<PortfolioHistory?>(null) }
     var selectedDate by rememberSaveable(portfolioId, fx) { mutableStateOf<String?>(null) }
     var visibleMonths by rememberSaveable(portfolioId) { mutableIntStateOf(12) }
-    LaunchedEffect(data.book, data.market, data.settings.marketKey, fx, today, portfolioId, attempt) {
+    LaunchedEffect(data.book, data.market, data.settings.marketKey, data.settings.tiingoKey, fx, today, portfolioId, attempt) {
         val requested = attempt
         loading = true
         failed = false
@@ -113,10 +114,15 @@ internal fun PortfolioValueChart(data: DepotData, portfolioId: String, model: De
         }
         if (!loading && valued < points.size) {
             Copy("Доступно $valued из ${points.size} месячных оценок.", 12, Muted)
-            val needsKey = data.settings.marketKey.isBlank() && data.book.activeLots.any {
-                it.portfolioId == portfolioId && it.listing.feed == Feed.TWELVE && !it.listing.isMoexAlias
+            val needsKey = data.book.activeLots.any { lot ->
+                lot.portfolioId == portfolioId && when (lot.listing.feed) {
+                    Feed.TIINGO -> data.settings.tiingoKey.isBlank()
+                    Feed.TWELVE -> !lot.listing.isMoexAlias && data.settings.marketKey.isBlank() &&
+                        (!lot.listing.canUseTiingo || data.settings.tiingoKey.isBlank())
+                    else -> false
+                }
             }
-            if (needsKey) Copy("Для истории зарубежных бумаг укажите ключ Twelve Data в настройках.", 12, Muted)
+            if (needsKey) Copy("Подключите источник истории в разделе «Зарубежные котировки».", 12, Muted)
         }
     }
 }

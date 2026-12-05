@@ -265,7 +265,7 @@ internal fun Lookup(defaultFx: Fx, model: DepotViewModel, select: (Listing) -> U
     ErrorLine(error)
     result?.let { found ->
         if (found.listings.isEmpty()) Copy("Совпадений нет", 16, bold = true)
-        if (!found.globalConfigured) Copy("Для зарубежного поиска добавьте ключ Twelve Data в настройках.", 13, Muted)
+        if (!found.globalConfigured) Copy("Для поиска по тикеру США подключите Tiingo в настройках. Поиск по зарубежному ISIN доступен с ключом Twelve Data.", 13, Muted)
         if (found.failedSources > 0) Copy("Часть источников недоступна. Проверьте сеть и настройки ключа.", 13, Rust)
         for (listing in found.listings) {
             AssetRow(listing.symbol, "${listing.name}\n${feedName(listing.feed)} · ${listing.board}", listing.currency.name,
@@ -311,17 +311,22 @@ internal fun Lookup(defaultFx: Fx, model: DepotViewModel, select: (Listing) -> U
 }
 
 @Composable
-internal fun KeyForm(current: String, model: DepotViewModel) {
-    var value by remember { mutableStateOf(current) }
+internal fun KeyForm(currentTiingo: String, currentTwelve: String, model: DepotViewModel) {
+    var tiingo by remember { mutableStateOf(currentTiingo) }
+    var twelve by remember { mutableStateOf(currentTwelve) }
     Panel(Modifier.fillMaxWidth()) {
-        Copy("Подключите свой API-ключ Twelve Data. Набор бирж и лимиты запросов зависят от тарифа.", 14, Muted)
-        Field("API-ключ", value, { value = it }, password = true, limit = 256)
+        Copy("Tiingo", 16, bold = true)
+        Copy("Пакетные цены и дневная история для акций и фондов США.", 14, Muted)
+        Field("Ключ Tiingo", tiingo, { tiingo = it }, password = true, limit = 256)
     }
-    Press("Сохранить ключ", Modifier.fillMaxWidth(), IconId.CHECK, enabled = value.isNotBlank() && !model.working) {
-        model.key(value)
+    Panel(Modifier.fillMaxWidth()) {
+        Copy("Twelve Data", 16, bold = true)
+        Copy("Поиск по ISIN, другие рынки и резерв для ранее добавленных бумаг США.", 14, Muted)
+        Field("Ключ Twelve Data", twelve, { twelve = it }, password = true, limit = 256)
     }
-    if (current.isNotBlank()) {
-        Press("Удалить ключ", Modifier.fillMaxWidth(), danger = true, enabled = !model.working) { model.key("") }
+    val changed = tiingo.trim() != currentTiingo || twelve.trim() != currentTwelve
+    Press("Сохранить ключи", Modifier.fillMaxWidth(), IconId.CHECK, enabled = changed && !model.working) {
+        model.marketKeys(tiingo, twelve)
     }
 }
 
