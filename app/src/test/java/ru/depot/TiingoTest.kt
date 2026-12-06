@@ -25,7 +25,8 @@ class TiingoTest {
         }, "personal")
         val prices = source.quotes(stocks + foreign)
         assertEquals(stocks.toSet(), prices.keys)
-        assertEquals(Quote(Money("120.5".toBigDecimal(), Fx.USD), day), prices.getValue(stocks.first()))
+        assertEquals(Quote(Money("120.5".toBigDecimal(), Fx.USD), day, source = QuoteSource.TIINGO,
+            quotedAt = java.time.Instant.parse("2026-10-31T00:15:00Z")), prices.getValue(stocks.first()))
         val request = requests.single()
         assertEquals("api.tiingo.com", URI(request.url).host)
         assertEquals("/iex/" + symbols.joinToString(","), URI(request.url).path)

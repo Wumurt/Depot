@@ -95,7 +95,7 @@ private fun ValuationRow(entry: ValuationLine, value: String, model: DepotViewMo
         when (entry.ref.kind) {
             AssetKind.LOT -> model.go(Page.LOT_FORM, entry.ref.id, entry.portfolioId)
             AssetKind.PROPERTY -> model.go(Page.PROPERTY_FORM, entry.ref.id)
-            AssetKind.ACCOUNT -> model.go(Page.ACCOUNT_FORM, entry.ref.id)
+            AssetKind.ACCOUNT -> model.go(Page.ACCOUNT_DETAILS, entry.ref.id)
         }
     }
 }

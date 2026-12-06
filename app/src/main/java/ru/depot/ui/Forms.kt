@@ -123,16 +123,30 @@ internal fun PropertyForm(item: Property?, book: Book, defaultFx: Fx, model: Dep
 }
 
 @Composable
-internal fun AccountForm(item: FinancialAccount?, defaultFx: Fx, model: DepotViewModel) {
+internal fun AccountForm(ledger: AccountLedger?, defaultFx: Fx, model: DepotViewModel) {
+    val item = ledger?.account
+    val hasHistory = ledger?.rows?.isNotEmpty() == true
+    val today = LocalDate.now()
     val recordId = rememberSaveable { item?.id ?: newId() }
     var name by rememberSaveable { mutableStateOf(item?.name.orEmpty()) }
-    var type by rememberSaveable { mutableStateOf(item?.type ?: AccountType.DEPOSIT) }
+    var type by rememberSaveable { mutableStateOf(item?.type ?: AccountType.SAVINGS) }
     var fx by rememberSaveable { mutableStateOf(item?.balance?.currency ?: defaultFx) }
-    var balance by rememberSaveable { mutableStateOf(item?.balance?.amount.input()) }
+    val shownBalance by rememberSaveable { mutableStateOf(ledger?.balance?.amount?.toString()) }
+    val shownCurrency by rememberSaveable { mutableStateOf(ledger?.balance?.currency) }
+    val originalDevice = rememberSaveable { item?.stamp?.device.orEmpty() }
+    val originalCounter = rememberSaveable { item?.stamp?.counter ?: 0L }
+    val originalStamp = item?.let { Stamp(originalCounter, originalDevice) }
+    var balance by rememberSaveable { mutableStateOf(ledger?.balance?.amount.input()) }
+    var balanceSince by rememberSaveable { mutableStateOf(item?.balanceSince?.toString() ?: if (item == null) today.toString() else "") }
+    var firstPayment by rememberSaveable { mutableStateOf(item?.loanTerms?.firstPayment?.toString().orEmpty()) }
+    var dayCount by rememberSaveable { mutableStateOf(item?.loanTerms?.dayCount ?: LoanDayCount.FIXED_365) }
+    var openingInterest by rememberSaveable {
+        mutableStateOf(item?.loanTerms?.openingInterest?.takeIf { it.signum() != 0 }.input())
+    }
     var rate by rememberSaveable { mutableStateOf(item?.annualRate.input()) }
     var maturity by rememberSaveable { mutableStateOf(item?.maturity?.toString().orEmpty()) }
     var opened by rememberSaveable { mutableStateOf(item?.opened?.toString().orEmpty()) }
-    var principal by rememberSaveable { mutableStateOf(item?.openingPrincipal.input()) }
+    var principal by rememberSaveable { mutableStateOf(ledger?.currentAccount?.openingPrincipal.input()) }
     var manualInterest by rememberSaveable { mutableStateOf(item?.termInterestOverride?.input()) }
     var capitalization by rememberSaveable { mutableStateOf(item?.capitalization ?: Capitalization.NONE) }
     var error by rememberSaveable { mutableStateOf("") }
@@ -140,8 +154,13 @@ internal fun AccountForm(item: FinancialAccount?, defaultFx: Fx, model: DepotVie
     val balanceLabel = if (type.isDebt) "Остаток долга" else "Текущий остаток"
     val isDeposit = type == AccountType.DEPOSIT
     val hasTerm = isDeposit && opened.isNotBlank() && maturity.isNotBlank()
+    val shown = shownBalance?.let { Money(it.toBigDecimal(), requireNotNull(shownCurrency)) }
+    val tracking = balanceSince.takeIf(String::isNotBlank)?.let(LocalDate::parse)
     fun draftAccount(accountName: String, includeOverride: Boolean = true) = FinancialAccount(
-        recordId, accountName, type, Money(balance.number(balanceLabel), fx),
+        recordId, accountName, type, Money(
+            if (balance == shown?.amount.input()) shown?.amount ?: balance.number(balanceLabel)
+            else balance.number(balanceLabel), fx,
+        ),
         rate.takeIf { it.isNotBlank() }?.number("Годовая ставка"),
         maturity.takeIf { it.isNotBlank() }?.let(LocalDate::parse),
         capitalization = if (isDeposit) capitalization else Capitalization.NONE,
@@ -149,8 +168,12 @@ internal fun AccountForm(item: FinancialAccount?, defaultFx: Fx, model: DepotVie
         openingPrincipal = principal.takeIf { isDeposit && opened.isNotBlank() && it.isNotBlank() }?.number("Сумма при открытии"),
         termInterestOverride = manualInterest?.takeIf { includeOverride && hasTerm && it.isNotBlank() }
             ?.number("Проценты за весь срок"),
+        balanceSince = tracking,
+        loanTerms = if (type.isLoan && tracking != null) LoanTerms(
+            dayCount, firstPayment.takeIf(String::isNotBlank)?.let(LocalDate::parse),
+            openingInterest.takeIf(String::isNotBlank)?.number("Проценты на начало учёта") ?: BigDecimal.ZERO,
+        ) else null,
     )
-    val today = LocalDate.now()
     val estimate = remember(type, balance, fx, rate, opened, principal, maturity, capitalization) {
         if (isDeposit) runCatching { draftAccount("Вклад", includeOverride = false) }.getOrNull() else null
     }
@@ -158,14 +181,28 @@ internal fun AccountForm(item: FinancialAccount?, defaultFx: Fx, model: DepotVie
     val autoInterest = estimate?.estimatedTermInterest()?.setScale(2, RoundingMode.HALF_UP).input()
 
     Panel(Modifier.fillMaxWidth()) {
-        Choice("Тип счёта", type, AccountType.entries, AccountType::title) { type = it }
+        if (hasHistory) KeyValue("Тип счёта", type.title)
+        else Choice("Тип счёта", type, AccountType.entries, AccountType::title) { type = it }
         Field("Название счёта", name, { name = it }, "Например, Сберегательный", limit = 100)
-        MoneyField(balanceLabel, balance, { balance = it }, fx, "Валюта счёта") { fx = it }
+        if (hasHistory) NumberField("$balanceLabel, ${fx.name}", balance, { balance = it })
+        else MoneyField(balanceLabel, balance, { balance = it }, fx, "Валюта счёта") { fx = it }
+        if (item != null && fx == shownCurrency) Copy("Изменение остатка появится в истории как корректировка.", 12, Muted)
+        DayField("Дата начала учёта", balanceSince, optional = item != null && item.balanceSince == null) { balanceSince = it }
         if (type.isDebt) Copy("Если кредит уже учтён у актива, оставьте его остаток в одном месте.", 12, Muted)
     }
-    Panel(Modifier.fillMaxWidth()) {
+    if (type != AccountType.SAVINGS) Panel(Modifier.fillMaxWidth()) {
         Copy("Условия счёта", 18, bold = true)
-        NumberField("Годовая ставка, %", rate, { rate = it }, "Необязательно")
+        NumberField("Годовая ставка, %", rate, { rate = it }, if (type.isLoan) "0 для беспроцентного займа" else "Необязательно")
+        if (type.isLoan) {
+            Copy("Дата начала учёта задаёт день, с которого Depot рассчитывает проценты.", 12, Muted)
+            if (item?.loanTerms == null && ledger?.rows?.isNotEmpty() == true) {
+                Copy("Выберите дату начала учёта не позже первой записанной операции.", 12, Muted)
+            }
+            Choice("Дней в расчётном году", dayCount, LoanDayCount.entries, LoanDayCount::title) { dayCount = it }
+            NumberField("Проценты на начало учёта, ${fx.name}", openingInterest, { openingInterest = it }, "0, если ещё не начислены")
+            DayField("Первый платёж по графику", firstPayment, optional = true, allowFuture = true) { firstPayment = it }
+            if (hasHistory) Copy("Изменение условий пересчитает распределение платежей в истории.", 12, Muted)
+        }
         if (isDeposit) {
             Choice("Капитализация", capitalization, Capitalization.entries, Capitalization::title) { capitalization = it }
             DayField("Дата открытия", opened, optional = true) { opened = it }
@@ -204,7 +241,8 @@ internal fun AccountForm(item: FinancialAccount?, defaultFx: Fx, model: DepotVie
     Press("Сохранить счёт", Modifier.fillMaxWidth(), IconId.CHECK, enabled = !model.working) {
         try {
             require(name.isNotBlank()) { "Введите название счёта" }
-            model.account(draftAccount(name.trim()))
+            require(item != null || tracking != null) { "Укажите дату начала учёта" }
+            model.account(draftAccount(name.trim()), shown, originalStamp)
             error = ""
         } catch (failure: IllegalArgumentException) {
             error = failure.message ?: "Проверьте данные счёта"
@@ -212,7 +250,7 @@ internal fun AccountForm(item: FinancialAccount?, defaultFx: Fx, model: DepotVie
     }
     if (item != null) {
         Press("Удалить счёт", Modifier.fillMaxWidth(), danger = true, enabled = !model.working) { confirm = true }
-        if (confirm) Confirm("Удалить счёт?", item.name, { confirm = false }) {
+        if (confirm) Confirm("Удалить счёт?", "${item.name}. Счёт будет удалён вместе с историей операций.", { confirm = false }) {
             confirm = false
             model.deleteAccount(item.id)
         }

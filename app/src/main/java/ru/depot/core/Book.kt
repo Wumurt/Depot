@@ -29,7 +29,7 @@ enum class Fx(val sign: String) {
 enum class Category(val title: String, val isProperty: Boolean = false) {
     STOCK("Акции"), BOND("Облигации"), FUND("Фонды"), SECURITY("Прочие бумаги"),
     HOME("Недвижимость", true), CAR("Транспорт", true), CASH("Деньги", true), OTHER("Другое", true),
-    DEPOSIT("Вклады"), LOAN_GIVEN("Выданные займы"), CRYPTO("Криптовалюта");
+    DEPOSIT("Вклады"), LOAN_GIVEN("Выданные займы"), CRYPTO("Криптовалюта"), SAVINGS("Накопительные счета");
 
     val isSecurity get() = ordinal <= SECURITY.ordinal || this == CRYPTO
 }
@@ -171,9 +171,11 @@ enum class AccountType(val title: String, val assetCategory: Category? = null) {
     DEPOSIT("Вклад", Category.DEPOSIT),
     LOAN_GIVEN("Выданный заём", Category.LOAN_GIVEN),
     LOAN_TAKEN("Полученный заём"),
-    CREDIT("Кредит");
+    CREDIT("Кредит"),
+    SAVINGS("Накопительный счёт", Category.SAVINGS);
 
     val isDebt get() = assetCategory == null
+    val isLoan get() = isDebt || this == LOAN_GIVEN
 }
 
 data class FinancialAccount(
@@ -189,6 +191,8 @@ data class FinancialAccount(
     val opened: LocalDate? = null,
     val openingPrincipal: BigDecimal? = null,
     val termInterestOverride: BigDecimal? = null,
+    val balanceSince: LocalDate? = null,
+    val loanTerms: LoanTerms? = null,
 ) : Entry {
     init {
         require(id.isNotBlank() && name.isNotBlank() && name.length <= 100)
@@ -198,7 +202,13 @@ data class FinancialAccount(
         require(opened == null || maturity == null || opened < maturity) { "Дата окончания должна быть позже даты открытия" }
         require(openingPrincipal == null || opened != null) { "Укажите дату открытия вклада" }
         require(termInterestOverride == null || opened != null && maturity != null) { "Укажите обе даты вклада" }
-        listOfNotNull(openingPrincipal, termInterestOverride).forEach { amount -> Money(amount, balance.currency) }
+        require(loanTerms == null || type.isLoan && balanceSince != null && annualRate != null) {
+            "Укажите дату начала учёта и годовую ставку"
+        }
+        require(loanTerms?.firstPayment == null || maturity == null || loanTerms.firstPayment <= maturity) {
+            "Первый платёж должен быть не позже даты окончания"
+        }
+        listOfNotNull(openingPrincipal, termInterestOverride, loanTerms?.openingInterest).forEach { Money(it, balance.currency) }
     }
 }
 
@@ -214,11 +224,17 @@ data class Book(
     val cashOperations: List<CashOperation> = emptyList(),
     val propertyCategories: List<PropertyCategory> = emptyList(),
     val propertyOrders: List<PropertyOrder> = emptyList(),
+    val accountOperations: List<AccountOperation> = emptyList(),
 ) {
     val activeLots get() = lots.filterNot { it.deleted }
     val activeSales get() = sales.filterNot { it.deleted }
     val activeProperties get() = properties.filterNot { it.deleted }
-    val activeAccounts get() = accounts.filterNot { it.deleted }
+    private val accountLedgers by lazy {
+        val operations = accountOperations.filterNot { it.deleted }.groupBy(AccountOperation::accountId)
+        accounts.filterNot { it.deleted }.associate { it.id to it.ledger(operations[it.id].orEmpty()) }
+    }
+    fun accountLedger(id: String): AccountLedger? = accountLedgers[id]
+    val activeAccounts by lazy { accountLedgers.values.map(AccountLedger::currentAccount) }
     val activeCashOperations get() = cashOperations.filterNot { it.deleted }
     val activePropertyCategories by lazy {
         propertyCategories.filterNot(PropertyCategory::deleted).sortedBy { it.name.lowercase(Locale.ROOT) }
@@ -374,7 +390,7 @@ data class Book(
     }
 
     fun nextStamp(device: String): Stamp {
-        val entries = sequenceOf(portfolios, lots, properties, accounts, assetGroups, assetPlacements, sales, splits, cashOperations, propertyCategories, propertyOrders)
+        val entries = sequenceOf(portfolios, lots, properties, accounts, assetGroups, assetPlacements, sales, splits, cashOperations, propertyCategories, propertyOrders, accountOperations)
             .flatten().map { it.stamp.counter }
         val links = lots.asSequence().mapNotNull { it.quoteLink?.stamp?.counter } +
             sales.asSequence().mapNotNull { it.quoteLink?.stamp?.counter } +
@@ -552,7 +568,9 @@ data class Book(
         mergeEntries(portfolios, other.portfolios),
         mergeTrades(lots, other.lots, Lot::listing, Lot::quoteLink) { lot, listing, link -> lot.copy(listing = listing, quoteLink = link) },
         mergeEntries(properties, other.properties),
-        mergeEntries(accounts, other.accounts),
+        // A pre-ledger copy cannot replace the starting snapshot of an account with configured tracking.
+        mergeEntries(accounts, other.accounts,
+            compareBy<FinancialAccount>({ it.deleted }, { it.balanceSince != null }, { it.stamp })),
         mergeAssetGroups(assetGroups, other.assetGroups),
         mergeEntries(assetPlacements, other.assetPlacements),
         mergeTrades(sales, other.sales, Sale::listing, Sale::quoteLink) { sale, listing, link -> sale.copy(listing = listing, quoteLink = link) },
@@ -560,6 +578,7 @@ data class Book(
         mergeEntries(cashOperations, other.cashOperations),
         mergePropertyCategories(propertyCategories, other.propertyCategories),
         mergeEntries(propertyOrders, other.propertyOrders),
+        mergeEntries(accountOperations, other.accountOperations, compareBy<AccountOperation>({ it.deleted }, { it.stamp })),
     )
 }
 
@@ -576,8 +595,9 @@ private fun mergeAssetGroups(first: List<AssetGroup>, second: List<AssetGroup>):
     }
 }
 
-private fun <T : Entry> mergeEntries(first: List<T>, second: List<T>): List<T> =
-    (first + second).groupBy { it.id }.values.map { entries -> entries.maxBy { it.stamp } }.sortedBy { it.id }
+private fun <T : Entry> mergeEntries(
+    first: List<T>, second: List<T>, priority: Comparator<T> = compareBy { it.stamp },
+): List<T> = (first + second).groupBy { it.id }.values.map { it.maxWith(priority) }.sortedBy { it.id }
 
 private fun <T : Entry> mergeTrades(
     first: List<T>, second: List<T>, listing: (T) -> Listing, link: (T) -> QuoteLink?,

@@ -126,6 +126,7 @@ private fun DepotContent(data: DepotData, model: DepotViewModel) {
                             CapitalAnalysisPage(data, route.id, model)
                         }
                         Page.QUOTE_ISSUES -> QuoteIssuesPage(data, route.id, model)
+                        Page.MARKET_DATA -> MarketDataPage(data, model, route.id)
                         Page.PURCHASE_COSTS -> QuoteIssuesPage(data, route.id, model, missingCosts = true)
                         Page.DEBT_DETAILS -> {
                             val parts = remember(data.book, data.market) { balanceParts(data.book, data.market) }
@@ -137,10 +138,12 @@ private fun DepotContent(data: DepotData, model: DepotViewModel) {
                             if (route.id != null && property == null) Copy("Имущество недоступно", 20, bold = true)
                             else PropertyForm(property, data.book, data.settings.currency, model)
                         }
+                        Page.ACCOUNT_DETAILS -> AccountDetailsPage(data, route.id, model)
+                        Page.ACCOUNT_OPERATION -> AccountOperationPage(data.book, route, model)
                         Page.ACCOUNT_FORM -> {
-                            val account = data.book.activeAccounts.find { it.id == route.id }
-                            if (route.id != null && account == null) Copy("Счёт недоступен", 20, bold = true)
-                            else AccountForm(account, data.settings.currency, model)
+                            val ledger = route.id?.let(data.book::accountLedger)
+                            if (route.id != null && ledger == null) Copy("Счёт недоступен", 20, bold = true)
+                            else AccountForm(ledger, data.settings.currency, model)
                         }
                         Page.LOT_FORM -> {
                             val purchase = data.book.activeLots.find { it.id == route.id }
@@ -187,10 +190,13 @@ private fun titleFor(route: Route) = when (route.page) {
     Page.SPLITS -> "Сплиты и консолидации"
     Page.ANALYTICS -> "Аналитика"
     Page.QUOTE_ISSUES -> "Бумаги без текущей цены"
+    Page.MARKET_DATA -> "Котировки и курсы"
     Page.PURCHASE_COSTS -> "Покупки без цены"
     Page.DEBT_DETAILS -> "Долги"
     Page.PORTFOLIO_FORM -> if (route.id == null) "Новый портфель" else "Настройки портфеля"
     Page.PROPERTY_FORM -> if (route.id == null) "Новый актив" else "Редактирование актива"
+    Page.ACCOUNT_DETAILS -> "Счёт"
+    Page.ACCOUNT_OPERATION -> if (route.security == null) "Новая операция" else "Редактирование операции"
     Page.ACCOUNT_FORM -> if (route.id == null) "Новый счёт" else "Редактирование счёта"
     Page.LOT_FORM -> if (route.id == null) "Добавить покупку" else "Редактирование покупки"
     Page.LOT_BATCH -> "Несколько покупок"
@@ -297,6 +303,7 @@ private fun Overview(data: DepotData, model: DepotViewModel) {
     AvailableRelease(model, offerNotifications = true)
     Hero(result, fx)
     ValuePair(result, fx, expandedDebt) { debt -> expandedDebt = if (expandedDebt == debt) null else debt }
+    MarketDataLink(data, model)
     when (expandedDebt) {
         true -> {
             val debts = remember(data.book, data.market) { balanceParts(data.book, data.market).debts }
@@ -514,7 +521,7 @@ private fun AccountsPage(data: DepotData, model: DepotViewModel) {
     val result = remember(data.book, data.market, fx) { analyze(data.book, data.market, fx, scope = SummaryScope.ACCOUNTS) }
     Copy("Счета", 34, bold = true)
     if (accounts.isEmpty()) {
-        Empty("Добавьте первый счёт", "Здесь можно вести вклады, выданные и полученные займы и кредиты.",
+        Empty("Добавьте первый счёт", "Ведите накопительные счета, вклады, займы и кредиты с историей операций.",
             IconId.BANK, "Добавить счёт") { model.go(Page.ACCOUNT_FORM) }
         return
     }
@@ -524,7 +531,7 @@ private fun AccountsPage(data: DepotData, model: DepotViewModel) {
     Coverage(result, data)
     Press("Добавить счёт", Modifier.fillMaxWidth(), IconId.PLUS, secondary = true) { model.go(Page.ACCOUNT_FORM) }
     val (debts, assets) = accounts.partition { it.type.isDebt }
-    AccountRows("Вклады и выданные займы", assets, data, model)
+    AccountRows("Накопления и выданные займы", assets, data, model)
     AccountRows("Кредиты и полученные займы", debts, data, model)
 }
 
@@ -557,9 +564,9 @@ private fun AccountRows(title: String, accounts: List<FinancialAccount>, data: D
         }
         val original = amount(balance.amount, balance.currency).takeIf { converted != null && fx != balance.currency }
         val tint = if (account.type.isDebt) Rust else account.type.assetCategory?.tone() ?: Moss
-        val icon = if (account.type == AccountType.DEPOSIT) IconId.BANK else IconId.DOCUMENT
+        val icon = account.type.assetCategory?.icon() ?: IconId.DOCUMENT
         val shownBalance = if (account.type.isDebt && balance.amount.signum() > 0) "−$shown" else shown
-        AssetRow(account.name, subtitle, shownBalance, original, icon, tint) { model.go(Page.ACCOUNT_FORM, account.id) }
+        AssetRow(account.name, subtitle, shownBalance, original, icon, tint) { model.go(Page.ACCOUNT_DETAILS, account.id) }
     }
 }
 
@@ -583,7 +590,7 @@ private fun AddPage(data: DepotData, model: DepotViewModel) {
     AssetRow("Имущество", "Недвижимость, транспорт, деньги", "", null, IconId.HOME) {
         model.replace(Page.PROPERTY_FORM)
     }
-    AssetRow("Счёт", "Вклад, заём или кредит", "", null, IconId.BANK) {
+    AssetRow("Счёт", "Накопительный счёт, вклад, заём или кредит", "", null, IconId.BANK) {
         model.replace(Page.ACCOUNT_FORM)
     }
     AssetRow("Портфель", "Сгруппируйте покупки бумаг", "", null, IconId.WALLET) {

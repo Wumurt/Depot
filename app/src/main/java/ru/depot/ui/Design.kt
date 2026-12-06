@@ -308,7 +308,7 @@ internal fun Category.icon() = when (this) {
     Category.HOME -> IconId.HOME
     Category.CAR -> IconId.CAR
     Category.CASH -> IconId.WALLET
-    Category.DEPOSIT -> IconId.BANK
+    Category.DEPOSIT, Category.SAVINGS -> IconId.BANK
     Category.LOAN_GIVEN -> IconId.DOCUMENT
     Category.OTHER -> IconId.BOX
     Category.CRYPTO -> IconId.COIN
@@ -332,6 +332,7 @@ internal fun Category.tone(): Color {
         Category.OTHER -> Color(0xFF925E47)
         Category.CRYPTO -> Color(0xFF7950A2)
         Category.DEPOSIT -> Color(0xFF376F65)
+        Category.SAVINGS -> Color(0xFF688C39)
         Category.LOAN_GIVEN -> Color(0xFF4C699B)
     }
     return if (mode.isDark) lerp(light, Color.White, .34f) else light

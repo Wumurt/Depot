@@ -12,6 +12,7 @@ import ru.depot.core.*
 import java.net.HttpURLConnection
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZonedDateTime
 import java.util.UUID
 
 data class DepotData(
@@ -31,9 +32,11 @@ data class RefreshResult(val ratesUpdated: Boolean, val quotesUpdated: Int, val 
 
 data class SearchResult(val listings: List<Listing>, val failedSources: Int, val globalConfigured: Boolean)
 
-data class PortfolioHistory(val currency: Fx, val points: List<MonthlyPortfolioPoint>)
+data class PortfolioHistory(val currency: Fx, val points: List<PortfolioPoint>)
 
 private data class MonthlyRequest(val listingKey: String, val first: YearMonth, val last: YearMonth, val splits: Set<LocalDate>)
+private data class RangeRequest(val listingKey: String, val period: PortfolioPeriod, val first: LocalDate, val last: LocalDate)
+private data class CachedRange(val atMillis: Long, val quotes: List<Quote>)
 
 class DepotRepository(private val context: Context) {
     private val vault = DeviceVault(context)
@@ -42,7 +45,9 @@ class DepotRepository(private val context: Context) {
     private val syncing = Mutex()
     private val loadingHistory = Mutex()
     private val monthlyPrices = linkedMapOf<MonthlyRequest, Map<YearMonth, Money>>()
-    private val monthlyRates = linkedMapOf<LocalDate, Rates>()
+    private val historyRates = linkedMapOf<LocalDate, Rates>()
+    private val rangePrices = linkedMapOf<RangeRequest, CachedRange>()
+    private var historyKeys: Pair<String, String>? = null
     private val mutable = MutableStateFlow(DepotData())
     val state = mutable.asStateFlow()
 
@@ -102,8 +107,19 @@ class DepotRepository(private val context: Context) {
         book.copy(properties = book.properties.replace(property.copy(stamp = stamp, deleted = false)))
     }
 
-    suspend fun saveAccount(account: FinancialAccount) = changeBook { book, stamp ->
-        book.withSavedAccount(account.copy(stamp = stamp, deleted = false))
+    suspend fun saveAccount(account: FinancialAccount, shownBalance: Money?, expectedStamp: Stamp?) = changeBook { book, stamp ->
+        val today = LocalDate.now()
+        require(account.balanceSince == null || account.balanceSince <= today) { "Дата начала учёта ещё не наступила" }
+        book.withEditedAccount(account.copy(stamp = stamp, deleted = false), shownBalance, today, newId(), expectedStamp)
+    }
+
+    suspend fun saveAccountOperation(operation: AccountOperation, expectedStamp: Stamp?) = changeBook { book, stamp ->
+        require(operation.date <= LocalDate.now()) { "Дата операции ещё не наступила" }
+        book.withAccountOperation(operation.copy(stamp = stamp), expectedStamp)
+    }
+
+    suspend fun removeAccountOperation(accountId: String, id: String) = changeBook { book, stamp ->
+        book.withoutAccountOperation(accountId, id, stamp)
     }
 
     suspend fun saveAssetGroup(id: String, name: String) = changeBook { book, stamp ->
@@ -237,44 +253,40 @@ class DepotRepository(private val context: Context) {
         if (original == null) sources.historicalClose(listing, day, key) else original.getOrThrow()
     }
 
-    suspend fun portfolioHistory(portfolioId: String, currency: Fx, refresh: Boolean): PortfolioHistory = withContext(Dispatchers.IO) {
+    suspend fun portfolioHistory(
+        portfolioId: String, currency: Fx, period: PortfolioPeriod, refresh: Boolean,
+    ): PortfolioHistory = withContext(Dispatchers.IO) {
         initialize()
         loadingHistory.withLock {
             val snapshot = mutable.value
-            val today = LocalDate.now()
-            val now = YearMonth.from(today)
-            val frames = monthlyPortfolioFrames(snapshot.book, portfolioId, today)
-            val target = portfolioHistoryCurrency(frames, currency)
-            val closed = frames.filter { it.inventoryKnown && YearMonth.from(it.date) < now }
+            val keys = snapshot.settings.tiingoKey to snapshot.settings.marketKey
+            if (keys != historyKeys) {
+                historyKeys = keys
+                rangePrices.clear()
+                monthlyPrices.clear()
+            }
+            val now = ZonedDateTime.now()
+            val today = now.toLocalDate()
             val sources = QuoteSources(HttpsClient(), snapshot.settings.tiingoKey)
             val key = snapshot.settings.marketKey
+            if (period != PortfolioPeriod.YEAR) {
+                return@withLock rangeHistory(snapshot, portfolioId, currency, period, now, sources, refresh)
+            }
+            val frames = monthlyPortfolioFrames(snapshot.book, portfolioId, today)
+            val target = portfolioHistoryCurrency(frames, currency)
+            val closed = frames.filter { it.inventoryKnown && it.date < today }
             val requests = closed.flatMap { frame ->
                 frame.holdings.map { it.lot.listing to YearMonth.from(frame.date) }
             }.groupBy { it.first.key }.values.mapNotNull { series ->
                 val listing = series.first().first
-                val enabled = when (listing.feed) {
-                    Feed.MANUAL -> false
-                    Feed.MOEX -> true
-                    Feed.TIINGO -> sources.tiingo.configured
-                    Feed.TWELVE -> listing.isMoexAlias || key.isNotBlank() ||
-                        (sources.tiingo.configured && listing.canUseTiingo)
-                }
-                if (!enabled) null
+                if (!listing.hasHistorySource(sources, key)) null
                 else {
                     val splits = snapshot.book.splitsFor(portfolioId, listing).mapTo(hashSetOf()) { it.terms.date }
                     MonthlyRequest(listing.key, series.minOf { it.second }, series.maxOf { it.second }, splits) to listing
                 }
             }
-            val rates = async {
-                val needed = frames.filter { frame ->
-                    frame.inventoryKnown && frame.holdings.any { it.lot.listing.currency != target } &&
-                        (frame.date != today || !snapshot.market.rates.isEffectiveOn(today))
-                }.map { it.date }
-                for (batch in needed.filter { refresh || it !in monthlyRates }.chunked(4)) {
-                    val loaded = batch.map { day -> async { day to networkResult { sources.rates(day) }.getOrNull() } }.awaitAll()
-                    for ((day, rate) in loaded) if (rate != null) monthlyRates[day] = rate
-                }
-                monthlyRates.filterKeys { it in needed }
+            val historicalRates = async {
+                loadHistoryRates(snapshot, frames.map { Triple(it.date, it.holdings, it.inventoryKnown) }, target, today, sources, refresh)
             }
             val closes = mutableMapOf<String, Map<YearMonth, Money>>()
             for (batch in requests.chunked(4)) {
@@ -292,11 +304,86 @@ class DepotRepository(private val context: Context) {
                     closes[request.listingKey] = points
                 }
             }
-            val historicalRates = rates.await()
+            val times = portfolioTimes(period, now).associateBy { it.toLocalDate() }
+            val points = valueMonthlyPortfolio(frames, today, target, closes, snapshot.market, historicalRates.await())
+                .map { PortfolioPoint(times.getValue(it.date), it.value) }
             while (monthlyPrices.size > 512) monthlyPrices.remove(monthlyPrices.keys.first())
-            while (monthlyRates.size > 36) monthlyRates.remove(monthlyRates.keys.first())
-            PortfolioHistory(target, valueMonthlyPortfolio(frames, today, target, closes, snapshot.market, historicalRates))
+            PortfolioHistory(target, points)
         }
+    }
+
+    private suspend fun rangeHistory(
+        snapshot: DepotData, portfolioId: String, currency: Fx, period: PortfolioPeriod,
+        now: ZonedDateTime, sources: QuoteSources, refresh: Boolean,
+    ): PortfolioHistory = coroutineScope {
+        val frames = portfolioFrames(snapshot.book, portfolioId, period, now)
+        val target = rangePortfolioCurrency(frames, currency)
+        if (frames.isEmpty()) return@coroutineScope PortfolioHistory(target, emptyList())
+        val today = now.toLocalDate()
+        val key = snapshot.settings.marketKey
+        val listings = frames.filter(PortfolioFrame::inventoryKnown).flatMap { frame -> frame.holdings.map { it.lot.listing } }
+            .distinctBy(Listing::key).filter { it.hasHistorySource(sources, key) }
+        val rates = async {
+            loadHistoryRates(snapshot, frames.map { Triple(it.date, it.holdings, it.inventoryKnown) }, target, today, sources, refresh)
+        }
+        val first = if (period == PortfolioPeriod.DAY) frames.first().time.minusHours(8).toLocalDate()
+            else frames.first().date.minusDays(7)
+        val last = if (period == PortfolioPeriod.DAY) today else today.minusDays(1)
+        val quotes = mutableMapOf<String, List<Quote>>()
+        val nowMillis = now.toInstant().toEpochMilli()
+        for (batch in listings.chunked(4)) {
+            val loaded = batch.map { listing ->
+                val request = RangeRequest(listing.key, period, first, last)
+                val cached = rangePrices[request]
+                async {
+                    val expiration = when {
+                        cached?.quotes?.isNotEmpty() != true -> 2 * 60_000L
+                        period == PortfolioPeriod.DAY -> 15 * 60_000L
+                        else -> 60 * 60_000L
+                    }
+                    val value = if (!refresh && cached != null && nowMillis - cached.atMillis in 0..expiration) cached else {
+                        val result = networkResult {
+                            if (period == PortfolioPeriod.DAY) {
+                                sources.intradayCloses(listing, first.atStartOfDay(now.zone).toInstant(), now.toInstant(), key)
+                            } else sources.dailyCloses(listing, first, last, key, now.toInstant())
+                        }
+                        val reply = result.getOrDefault(emptyList()).ifEmpty { cached?.quotes.orEmpty() }
+                        CachedRange(nowMillis, reply)
+                    }
+                    request to value
+                }
+            }.awaitAll()
+            for ((request, cached) in loaded) {
+                rangePrices[request] = cached
+                quotes[request.listingKey] = cached.quotes
+            }
+        }
+        while (rangePrices.size > 512) rangePrices.remove(rangePrices.keys.first())
+        PortfolioHistory(target, valueRangePortfolio(frames, period, target, quotes, snapshot.market, rates.await()))
+    }
+
+    private suspend fun loadHistoryRates(
+        snapshot: DepotData, frames: List<Triple<LocalDate, List<OpenLot>, Boolean>>, target: Fx, today: LocalDate,
+        sources: QuoteSources, refresh: Boolean,
+    ): Map<LocalDate, Rates> = coroutineScope {
+        val needed = frames.filter { (date, holdings, known) ->
+            known && holdings.any { it.lot.listing.currency != target } &&
+                (date != today || !snapshot.market.rates.isEffectiveOn(today))
+        }.map { it.first }.toSet()
+        for (batch in needed.filter { refresh || it !in historyRates }.chunked(4)) {
+            val loaded = batch.map { day -> async { day to networkResult { sources.rates(day) }.getOrNull() } }.awaitAll()
+            for ((day, rate) in loaded) if (rate != null) historyRates[day] = rate
+        }
+        val result = historyRates.filterKeys { it in needed }
+        while (historyRates.size > 96) historyRates.remove(historyRates.keys.first())
+        result
+    }
+
+    private fun Listing.hasHistorySource(sources: QuoteSources, key: String) = when (feed) {
+        Feed.MANUAL -> false
+        Feed.MOEX -> true
+        Feed.TIINGO -> sources.tiingo.configured
+        Feed.TWELVE -> isMoexAlias || key.isNotBlank() || (sources.tiingo.configured && canUseTiingo)
     }
 
     suspend fun linkMoex(listing: Listing): Listing? = withContext(Dispatchers.IO) {
@@ -342,10 +429,13 @@ class DepotRepository(private val context: Context) {
                     }
                 }.awaitAll().flatten().toMap()
             }
-            val marketPrices = priced.values.sortedWith(compareBy({ it.second.day }, { !it.second.isPreviousClose }))
-                .associate { (listing, quote) -> listing.key to quote }
+            val marketPrices = mutableMapOf<String, Quote>()
+            for ((listing, quote) in priced.values) {
+                if (quote.canReplace(marketPrices[listing.key])) marketPrices[listing.key] = quote
+            }
             val rates = fx.await()
             val verified = priced.mapNotNull { (original, result) -> result.first.takeIf { it != original }?.let { original to it } }.toMap()
+            val requestedKeys = listings.mapTo(hashSetOf()) { (verified[it] ?: it).key }
             local.withLock {
                 val current = mutable.value
                 val book = if (verified.isEmpty()) current.book else current.book.withResolvedMoexListings(verified, vault.device)
@@ -354,23 +444,12 @@ class DepotRepository(private val context: Context) {
                     mutable.value = current.copy(book = book)
                 }
                 val currentKeys = book.activeLots.mapTo(hashSetOf()) { it.listing.key }
-                val cached = current.market.quotes.filterKeys { it in currentKeys }.toMutableMap()
-                for ((id, quote) in marketPrices) {
-                    val previous = cached[id]
-                    if (id in currentKeys && (previous == null || quote.day > previous.day ||
-                            quote.day == previous.day && (!quote.isPreviousClose || previous.isPreviousClose))) {
-                        cached[id] = quote
-                    }
-                }
-                val oldRateDay = current.market.rates.day
-                val nextRates = rates?.takeIf { oldRateDay == null || it.day?.let { day -> day >= oldRateDay } == true }
-                    ?: current.market.rates
-                val next = MarketCache(cached, nextRates, now)
+                val next = current.market.recordRefresh(currentKeys, requestedKeys, marketPrices, rates, System.currentTimeMillis())
                 vault.saveMarket(next)
                 mutable.value = current.copy(book = book, market = next)
+                val report = checkNotNull(next.lastCheck)
+                RefreshResult(report.rates == QuoteCheck.RECEIVED, report.received, report.missed)
             }
-            val unavailable = listings.asSequence().filter { it.feed != Feed.MANUAL && it !in priced }.distinctBy { it.key }.count()
-            RefreshResult(rates != null, marketPrices.size, unavailable)
         }
     }
 

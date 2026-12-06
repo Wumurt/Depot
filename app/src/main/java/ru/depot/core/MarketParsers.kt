@@ -7,6 +7,8 @@ import java.io.IOException
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneOffset
 import java.time.ZoneId
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -130,8 +132,11 @@ object MarketParsers {
                 val row = bySymbol[listing.symbol]?.singleOrNull() ?: continue
                 val price = row.optString("last_price").decimal() ?: continue
                 val timestamp = row.optLong("last_price_timestamp").takeIf { it in 1..253402300799 } ?: continue
-                val day = Instant.ofEpochSecond(timestamp).atZone(moscow).toLocalDate()
-                price.asHistoricalQuote(listing.currency, day)?.let { put(listing, it) }
+                val instant = Instant.ofEpochSecond(timestamp)
+                val day = instant.atZone(moscow).toLocalDate()
+                price.asHistoricalQuote(listing.currency, day)?.let {
+                    put(listing, it.copy(source = QuoteSource.ALOR, quotedAt = instant))
+                }
             }
         }
     }
@@ -166,7 +171,8 @@ object MarketParsers {
             if (faceUnit != listing.currency) return null
             amount.movePointLeft(2).multiply(face).add(info["ACCRUEDINT"]?.decimal() ?: BigDecimal.ZERO)
         } else amount
-        return monetary.asHistoricalQuote(listing.currency, day)?.copy(isPreviousClose = !live)
+        return monetary.asHistoricalQuote(listing.currency, day)
+            ?.copy(isPreviousClose = !live, source = QuoteSource.MOEX_ISS)
     }
 
     internal fun matchesMoexSecurity(response: String, listing: Listing): Boolean =
@@ -277,7 +283,9 @@ object MarketParsers {
         if (currency != listing.currency) return null
         val price = payload.optString("close").decimal()?.takeIf { it.signum() > 0 } ?: return null
         val day = payload.optString("datetime").asDay() ?: return null
-        return Quote(Money(price.divide(BigDecimal(scale(raw))), currency), day)
+        val instant = payload.optLong("last_quote_at").takeIf { it in 1..253402300799 }?.let(Instant::ofEpochSecond)
+        return price.divide(BigDecimal(scale(raw))).asHistoricalQuote(currency, day)
+            ?.copy(source = QuoteSource.TWELVE_DATA, quotedAt = instant)
     }
 
     fun moexHistoricalClose(response: String, listing: Listing, target: LocalDate): Quote? {
@@ -288,6 +296,28 @@ object MarketParsers {
             day to row
         }.maxByOrNull { it.first } ?: return null
 
+        return moexHistoryPrice(row, listing, day)
+    }
+
+    internal fun moexDailyCloses(response: String, listing: Listing, first: LocalDate, last: LocalDate): List<Quote> =
+        JSONObject(response).table("history").mapNotNull { row ->
+            if (row["SECID"] != listing.symbol || row["BOARDID"] != listing.board ||
+                row["NUMTRADES"]?.decimal()?.signum() == 0) return@mapNotNull null
+            val date = row["TRADEDATE"].asDay()?.takeIf { it in first..last } ?: return@mapNotNull null
+            moexHistoryPrice(row, listing, date)
+        }
+
+    internal fun moexIntradayCloses(response: String, listing: Listing): List<Quote> {
+        val moscow = ZoneId.of("Europe/Moscow")
+        return JSONObject(response).table("candles").mapNotNull { row ->
+            val start = row["BEGIN"].asDateTime() ?: return@mapNotNull null
+            val end = row["END"].asDateTime()?.takeIf { it >= start && it <= start.plusHours(1) } ?: return@mapNotNull null
+            row["CLOSE"]?.decimal()?.asHistoricalQuote(listing.currency, end.toLocalDate())
+                ?.copy(quotedAt = end.atZone(moscow).toInstant())
+        }
+    }
+
+    private fun moexHistoryPrice(row: Map<String, String>, listing: Listing, day: LocalDate): Quote? {
         val currency = row["CURRENCYID"]
         if (currency != null && Fx.parse(currency) != listing.currency) return null
         val close = row["CLOSE"]?.decimal()?.takeIf { it.signum() > 0 } ?: return null
@@ -336,6 +366,36 @@ object MarketParsers {
             close.divide(BigDecimal(scale(rawCurrency))).asHistoricalQuote(listing.currency, day)
         }.monthlyMoney()
     }
+
+    internal fun twelveRangeCloses(
+        response: String, listing: Listing, interval: String, asOf: Instant?,
+    ): List<Quote> {
+        val payload = JSONObject(response)
+        if (payload.optString("status") == "error") return emptyList()
+        val meta = payload.optJSONObject("meta") ?: return emptyList()
+        val rawCurrency = meta.optString("currency")
+        if (!meta.optString("symbol").equals(listing.symbol, true) ||
+            !meta.optString("mic_code").equals(listing.board, true) ||
+            meta.optString("interval") != interval || Fx.parse(rawCurrency) != listing.currency) return emptyList()
+        val isin = meta.optString("isin")
+        if (listing.isin.isNotBlank() && isin.isNotBlank() && !listing.isin.equals(isin, true)) return emptyList()
+        val rows = payload.optJSONArray("values") ?: return emptyList()
+        val exchangeZone = runCatching { ZoneId.of(meta.optString("exchange_timezone")) }.getOrNull()
+            ?: ZoneOffset.ofHours(-12)
+        val currentDate = asOf?.atZone(exchangeZone)?.toLocalDate()
+        return (0 until rows.length()).mapNotNull { index ->
+            val row = rows.optJSONObject(index) ?: return@mapNotNull null
+            val date = row.optString("datetime").asDay() ?: return@mapNotNull null
+            val close = row.optString("close").decimal()?.divide(BigDecimal(scale(rawCurrency))) ?: return@mapNotNull null
+            val quote = close.asHistoricalQuote(listing.currency, date) ?: return@mapNotNull null
+            if (interval == "1day") quote.takeIf { currentDate == null || date < currentDate } else {
+                val start = row.optString("datetime").asDateTime() ?: return@mapNotNull null
+                quote.copy(quotedAt = start.plusHours(1).toInstant(ZoneOffset.UTC))
+            }
+        }
+    }
+
+    private fun String?.asDateTime() = this?.let { runCatching { LocalDateTime.parse(it.replace(' ', 'T')) }.getOrNull() }
 
     private fun List<Quote>.monthlyMoney(): Map<YearMonth, Money> = sortedBy(Quote::day)
         .associate { YearMonth.from(it.day) to it.money }

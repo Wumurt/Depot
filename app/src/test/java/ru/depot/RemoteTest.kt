@@ -44,6 +44,8 @@ class RemoteTest {
         val quote = api.quote(listing, "")!!
         assertEquals("277.21".toBigDecimal(), quote.money.amount)
         assertTrue(quote.isPreviousClose)
+        assertEquals(QuoteSource.MOEX_ISS, quote.source)
+        assertNull(quote.quotedAt)
     }
 
     @Test fun moscowPortfolioUsesOneAnonymousAlorRequestForTenStocks() {
@@ -65,7 +67,10 @@ class RemoteTest {
         val uri = java.net.URI(request.url)
         assertEquals("api.alor.ru", uri.host)
         assertEquals("/md/v2/Securities/" + symbols.joinToString(",") { "MOEX:$it" } + "/quotes", uri.path)
-        assertEquals(Money("283.02".toBigDecimal(), Fx.RUB), result.getValue(listings.first()).money)
+        val quote = result.getValue(listings.first())
+        assertEquals(Money("283.02".toBigDecimal(), Fx.RUB), quote.money)
+        assertEquals(QuoteSource.ALOR, quote.source)
+        assertEquals(java.time.Instant.ofEpochSecond(1796485668), quote.quotedAt)
     }
 
     @Test fun issBatchReceivesOnlyMissingListingsAndKeepsTheirBoardAndCurrency() {
@@ -136,6 +141,17 @@ class RemoteTest {
     }
 
     private fun rubleStock(symbol: String) = Listing(symbol, symbol, "", Fx.RUB, Feed.MOEX, "TQBR", market = "shares")
+
+    @Test fun twelveDataUsesTheTimestampOfTheLatestQuoteInsteadOfTheBarOpening() {
+        val listing = Listing("AAPL", "Apple", "", Fx.USD, Feed.TWELVE, "XNGS")
+        val sources = QuoteSources(Http {
+            Reply(200, """{"symbol":"AAPL","mic_code":"XNGS","currency":"USD","datetime":"2026-12-04",
+                "timestamp":1796394600,"last_quote_at":1796417400,"close":245.5}""".encodeToByteArray())
+        })
+        val quote = sources.quote(listing, "personal")!!
+        assertEquals(QuoteSource.TWELVE_DATA, quote.source)
+        assertEquals(java.time.Instant.ofEpochSecond(1796417400), quote.quotedAt)
+    }
 
     @Test fun foreignIsinQueriesTheExactIdentifierAndRejectsAnExplicitMismatch() {
         val api = QuoteSources(Http { request ->

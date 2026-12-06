@@ -2,6 +2,7 @@ package ru.depot.core
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 
@@ -19,10 +20,14 @@ object Codec {
     private const val cryptoVersion = 11
     private const val cryptoPortfolioVersion = 12
     private const val tiingoVersion = 13
+    private const val accountLedgerVersion = 14
     const val maxFileSize = 12 * 1024 * 1024
 
     fun encodeBook(book: Book): ByteArray {
         val version = when {
+            book.accountOperations.isNotEmpty() || book.accounts.any {
+                it.type == AccountType.SAVINGS || it.balanceSince != null || it.loanTerms != null
+            } -> accountLedgerVersion
             book.lots.any { it.listing.feed == Feed.TIINGO } || book.sales.any { it.listing.feed == Feed.TIINGO } ||
                 book.splits.any { it.listing.feed == Feed.TIINGO } ||
                 book.cashOperations.any { it.listing?.feed == Feed.TIINGO } -> tiingoVersion
@@ -78,6 +83,17 @@ object Codec {
                         .put("opened", it.opened?.toString())
                         .put("openingPrincipal", it.openingPrincipal?.toPlainString())
                         .put("termInterestOverride", it.termInterestOverride?.toPlainString())
+                        .put("balanceSince", it.balanceSince?.toString())
+                        .put("loanTerms", it.loanTerms?.let { terms ->
+                            JSONObject().put("dayCount", terms.dayCount.name)
+                                .put("firstPayment", terms.firstPayment?.toString())
+                                .put("openingInterest", terms.openingInterest.toString())
+                        })
+                }))
+                if (version >= accountLedgerVersion) put("accountOperations", JSONArray(book.accountOperations.sortedBy { it.id }.map {
+                    header(it).put("account", it.accountId).put("kind", it.kind.name)
+                        .put("money", money(it.money)).put("date", it.date.toString())
+                        .put("order", stampHeader(it.order)).put("correctionDelta", it.correctionDelta?.toString())
                 }))
                 if (version >= assetGroupsVersion) {
                     put("assetGroups", JSONArray(book.assetGroups.sortedBy { it.id }.map {
@@ -116,7 +132,7 @@ object Codec {
         require(bytes.size <= maxFileSize)
         val json = JSONObject(bytes.decodeToString())
         val version = json.getInt("version")
-        require(version in legacyVersion..tiingoVersion) { "Обновите приложение, чтобы открыть эту версию книги активов" }
+        require(version in legacyVersion..accountLedgerVersion) { "Обновите приложение, чтобы открыть эту версию книги активов" }
         return Book(
             json.getJSONArray("portfolios").decode { Portfolio(id(), getString("name"), stamp(), deleted()) },
             json.getJSONArray("lots").decode {
@@ -145,7 +161,12 @@ object Codec {
                     else Capitalization.NONE,
                     opened = if (version >= depositContractVersion) day("opened") else null,
                     openingPrincipal = if (version >= depositContractVersion) optionalAmount("openingPrincipal") else null,
-                    termInterestOverride = if (version >= depositContractVersion) optionalAmount("termInterestOverride") else null)
+                    termInterestOverride = if (version >= depositContractVersion) optionalAmount("termInterestOverride") else null,
+                    balanceSince = if (version >= accountLedgerVersion) day("balanceSince") else null,
+                    loanTerms = if (version >= accountLedgerVersion) optJSONObject("loanTerms")?.let { terms ->
+                        LoanTerms(LoanDayCount.valueOf(terms.getString("dayCount")), terms.day("firstPayment"),
+                            terms.getString("openingInterest").toBigDecimal())
+                    } else null)
             },
             if (version < assetGroupsVersion) emptyList() else json.getJSONArray("assetGroups").decode {
                 AssetGroup(id(), getString("name"), order(), stamp(), deleted())
@@ -175,17 +196,27 @@ object Codec {
             if (version < propertyOrderVersion) emptyList() else json.getJSONArray("propertyOrders").decode {
                 PropertyOrder(id(), order(), stamp())
             },
+            if (version < accountLedgerVersion) emptyList() else json.getJSONArray("accountOperations").decode {
+                AccountOperation(id(), getString("account"), AccountOperationKind.valueOf(getString("kind")),
+                    money(getJSONObject("money")), LocalDate.parse(getString("date")), stamp(), deleted(),
+                    getJSONObject("order").stamp(), optionalAmount("correctionDelta"))
+            },
         ).migrateCryptoProperties()
     }
 
     fun encodeMarket(cache: MarketCache): ByteArray = JSONObject()
         .put("quotes", JSONObject(cache.quotes.mapValues { (_, quote) ->
             JSONObject().put("money", money(quote.money)).put("day", quote.day.toString())
-                .put("close", quote.isPreviousClose)
+                .put("close", quote.isPreviousClose).put("source", quote.source?.name)
+                .put("quotedAt", quote.quotedAt?.toString())
         }))
         .put("rates", JSONObject(cache.rates.rubles.mapKeys { it.key.name }.mapValues { it.value.toString() }))
         .put("day", cache.rates.day?.toString())
-        .put("updated", cache.refreshedAt).toString().encodeToByteArray()
+        .put("updated", cache.refreshedAt)
+        .put("lastCheck", cache.lastCheck?.let { check ->
+            JSONObject().put("quotes", JSONObject(check.quotes.mapValues { it.value.name }))
+                .put("rates", check.rates.name)
+        }).toString().encodeToByteArray()
 
     fun market(bytes: ByteArray): MarketCache {
         val json = JSONObject(bytes.decodeToString())
@@ -193,10 +224,20 @@ object Codec {
         val rates = json.getJSONObject("rates")
         return MarketCache(quotes.keys().asSequence().associateWith { key ->
             val quote = quotes.getJSONObject(key)
-            Quote(money(quote.getJSONObject("money")), LocalDate.parse(quote.getString("day")), quote.optBoolean("close"))
+            Quote(money(quote.getJSONObject("money")), LocalDate.parse(quote.getString("day")), quote.optBoolean("close"),
+                QuoteSource.entries.find { it.name == quote.optString("source") },
+                runCatching { Instant.parse(quote.optString("quotedAt")) }.getOrNull())
         }, Rates(json.day("day"), rates.keys().asSequence().associate { key ->
             Fx.valueOf(key) to rates.getString(key).toBigDecimal()
-        }), json.optLong("updated"))
+        }), json.optLong("updated"), json.optJSONObject("lastCheck")?.let { check ->
+            val rateCheck = QuoteCheck.entries.find { it.name == check.optString("rates") }
+            val checkedQuotes = check.optJSONObject("quotes")
+            if (rateCheck == null || checkedQuotes == null) null else MarketCheck(
+                checkedQuotes.keys().asSequence().mapNotNull { key ->
+                    QuoteCheck.entries.find { it.name == checkedQuotes.optString(key) }?.let { key to it }
+                }.toMap(), rateCheck,
+            )
+        })
     }
 
     private fun header(entry: Entry) = stampHeader(entry.stamp).put("id", entry.id).put("deleted", entry.deleted)

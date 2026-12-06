@@ -1,9 +1,18 @@
 package ru.depot.core
 
 import java.math.BigDecimal
+import java.time.Instant
 import java.time.LocalDate
 
-data class Quote(val money: Money, val day: LocalDate, val isPreviousClose: Boolean = false)
+enum class QuoteSource { ALOR, MOEX_ISS, TIINGO, TWELVE_DATA }
+
+data class Quote(
+    val money: Money,
+    val day: LocalDate,
+    val isPreviousClose: Boolean = false,
+    val source: QuoteSource? = null,
+    val quotedAt: Instant? = null,
+)
 
 data class Rates(val day: LocalDate? = null, val rubles: Map<Fx, BigDecimal> = emptyMap()) {
     fun convert(value: Money, target: Fx): BigDecimal? = convert(value.amount, value.currency, target)
@@ -23,6 +32,7 @@ data class MarketCache(
     val quotes: Map<String, Quote> = emptyMap(),
     val rates: Rates = Rates(),
     val refreshedAt: Long = 0,
+    val lastCheck: MarketCheck? = null,
 )
 
 fun MarketCache.matchListingKeys(listings: List<Listing>): MarketCache {

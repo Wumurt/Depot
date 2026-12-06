@@ -63,6 +63,7 @@ internal class Trading(
     private val allSales: List<Sale>,
     private val splits: List<StockSplit> = emptyList(),
     private val asOf: LocalDate = LocalDate.now(),
+    private val through: LocalTime = LocalTime.MAX,
 ) {
     private val lots = allLots.filterNot(Lot::deleted)
     private val sales = allSales.filterNot(Sale::deleted)
@@ -117,14 +118,18 @@ internal class Trading(
         val inventories = purchases.groupBy { Group(it.lot.portfolioId, it.instrumentKey) }.mapValues { (group, rows) ->
             InventoryQueue(rows, splitsByGroup[group].orEmpty().filterNot(StockSplit::deleted).map(StockSplit::terms))
         }
-        // An edit changes the stamp. Keep same-day allocations stable by sorting by the operation ID.
-        val results = sales.filter { it.date <= asOf }.sortedWith(compareBy({ it.date }, { it.time ?: LocalTime.MAX }, Sale::id)).map { sale ->
-            val key = instrumentKey(sale.portfolioId, sale.listing)
-            val inventory = inventories[Group(sale.portfolioId, key)]
-            inventory?.sell(sale, key) ?: SaleResult(sale, sale.quantity, sale.netProceeds(), null, key)
-        }
-        inventories.values.forEach { it.advanceTo(asOf) }
-        val open = purchases.filter { it.availableOn <= asOf && !it.remaining.isZero }.sortedWith(purchaseOrder).map { row ->
+        // Date-only sales are known by the current cutoff. Earlier intraday frames omit their entire day.
+        fun saleTime(sale: Sale) = sale.time ?: if (sale.date == asOf) through else LocalTime.MAX
+        val results = sales.filter { it.date < asOf || it.date == asOf && saleTime(it) <= through }
+            .sortedWith(compareBy(Sale::date, ::saleTime, Sale::id)).map { sale ->
+                val key = instrumentKey(sale.portfolioId, sale.listing)
+                val inventory = inventories[Group(sale.portfolioId, key)]
+                inventory?.sell(sale, key, saleTime(sale)) ?: SaleResult(sale, sale.quantity, sale.netProceeds(), null, key)
+            }
+        inventories.values.forEach { it.advanceTo(asOf, through) }
+        val open = purchases.filter {
+            !it.remaining.isZero && (it.availableOn < asOf || it.availableOn == asOf && it.availableTime <= through)
+        }.sortedWith(purchaseOrder).map { row ->
             row.openLot(inventories.getValue(Group(row.lot.portfolioId, row.instrumentKey)).latestSplitDate)
         }
         TradeReport(open, results)
@@ -198,8 +203,8 @@ private class InventoryQueue(purchases: List<Inventory>, private val splits: Lis
         admit(date, time)
     }
 
-    fun sell(sale: Sale, key: String): SaleResult {
-        advanceTo(sale.date, sale.time ?: LocalTime.MAX)
+    fun sell(sale: Sale, key: String, time: LocalTime): SaleResult {
+        advanceTo(sale.date, time)
         var left = Shares.of(sale.quantity)
         if (latestSplitDate != null && available.isNotEmpty()) {
             val exactBalance = available.fold(Shares.ZERO) { total, lot -> total + lot.remaining }

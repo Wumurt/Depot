@@ -7,7 +7,10 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
@@ -301,6 +304,78 @@ class QuoteSources(private val http: Http, tiingoKey: String = "") {
                 MarketParsers.twelveHistoricalClose(get(url, twelveHeaders(key)).decodeToString(), listing, day)
             }
         }
+    }
+
+    fun dailyCloses(
+        listing: Listing, first: LocalDate, last: LocalDate, key: String, asOf: Instant = Instant.now(),
+    ): List<Quote> {
+        if (first > last || listing.board.isBlank()) return emptyList()
+        return when (listing.feed) {
+            Feed.MANUAL -> emptyList()
+            Feed.MOEX -> {
+                val closed = minOf(last, asOf.atZone(ZoneId.of("Europe/Moscow")).toLocalDate().minusDays(1))
+                if (closed < first) return emptyList()
+                val url = "$moex/history/${listing.moexPath()}?from=$first&till=$closed&iss.meta=off&iss.only=history"
+                MarketParsers.moexDailyCloses(get(url).decodeToString(), listing, first, closed)
+            }
+            Feed.TIINGO -> tiingo.dailyCloses(listing, first, last, asOf)
+            Feed.TWELVE -> {
+                if (listing.isMoexAlias) {
+                    moexEquivalent(listing)?.let { return dailyCloses(it, first, last, key, asOf) }
+                }
+                foreignCloses(listing, key, { tiingo.dailyCloses(listing, first, last, asOf) }) {
+                    val end = "${last}T23:59:59".encoded()
+                    twelveRange(listing, key, "1day", first.toString(), end, asOf = asOf).filter { it.day in first..last }
+                }
+            }
+        }
+    }
+
+    fun intradayCloses(listing: Listing, first: Instant, last: Instant, key: String): List<Quote> {
+        if (first >= last || listing.board.isBlank()) return emptyList()
+        return when (listing.feed) {
+            Feed.MANUAL -> emptyList()
+            Feed.MOEX -> {
+                if (listing.category !in setOf(Category.STOCK, Category.FUND)) return emptyList()
+                val moscow = ZoneId.of("Europe/Moscow")
+                val start = first.atZone(moscow).toLocalDate()
+                val end = last.atZone(moscow).toLocalDate()
+                val path = listing.moexPath().removeSuffix(".json")
+                val url = "$moex/$path/candles.json?interval=60&from=$start&till=$end&iss.meta=off&iss.only=candles"
+                MarketParsers.moexIntradayCloses(get(url).decodeToString(), listing)
+                    .filter { it.quotedAt?.let { time -> time in first..last } == true }
+            }
+            Feed.TIINGO -> tiingo.intradayCloses(listing, first, last)
+            Feed.TWELVE -> {
+                if (listing.isMoexAlias) {
+                    moexEquivalent(listing)?.let { return intradayCloses(it, first, last, key) }
+                }
+                foreignCloses(listing, key, { tiingo.intradayCloses(listing, first, last) }) {
+                    val start = first.atOffset(ZoneOffset.UTC).toLocalDateTime().withNano(0).toString().encoded()
+                    val end = last.atOffset(ZoneOffset.UTC).toLocalDateTime().withNano(0).toString().encoded()
+                    twelveRange(listing, key, "1h", start, end, "&timezone=UTC").filter { it.quotedAt?.let { time -> time in first..last } == true }
+                }
+            }
+        }
+    }
+
+    private inline fun foreignCloses(
+        listing: Listing, key: String, loadTiingo: () -> List<Quote>, loadTwelve: () -> List<Quote>,
+    ): List<Quote> {
+        if (tiingo.configured && listing.canUseTiingo) {
+            if (key.isBlank()) return loadTiingo()
+            quoteResponse(loadTiingo)?.takeIf(List<Quote>::isNotEmpty)?.let { return it }
+        }
+        return if (key.isNotBlank() && listing.category != Category.BOND) loadTwelve() else emptyList()
+    }
+
+    private fun twelveRange(
+        listing: Listing, key: String, interval: String, first: String, last: String, options: String = "",
+        asOf: Instant? = null,
+    ): List<Quote> {
+        val url = "$twelve/time_series?symbol=${listing.symbol.encoded()}&mic_code=${listing.board.encoded()}" +
+            "&interval=$interval&start_date=$first&end_date=$last&outputsize=100&adjust=none$options"
+        return MarketParsers.twelveRangeCloses(get(url, twelveHeaders(key)).decodeToString(), listing, interval, asOf)
     }
 
     fun monthlyCloses(

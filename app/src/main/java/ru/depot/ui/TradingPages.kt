@@ -44,6 +44,7 @@ internal fun PortfolioPage(data: DepotData, model: DepotViewModel, id: String?) 
             model.go(Page.SALE_FORM, portfolio = id)
         }
     }
+    MarketDataLink(data, model, id)
     Press("История операций", Modifier.fillMaxWidth(), IconId.DOCUMENT, secondary = true) { model.go(Page.OPERATIONS, id) }
     Press("Аналитика", Modifier.fillMaxWidth(), IconId.CHART, secondary = true) { model.go(Page.ANALYTICS, id) }
     Coverage(result, data) { model.go(Page.QUOTE_ISSUES, id) }
@@ -98,7 +99,10 @@ internal fun HoldingPage(data: DepotData, portfolioId: String?, lotId: String?, 
         } ?: "—")
         holding.gain?.let { KeyValue("Нереализованный результат", signed(it, fx), changeColor(it)) }
         val quote = holding.quote
-        if (quote != null) KeyValue("${feedName(holding.listing.feed)} · ${quote.day.label()}", unitAmount(quote.money.amount, fx))
+        if (quote != null) {
+            KeyValue("Котировка за единицу", unitAmount(quote.money.amount, fx))
+            Copy(quote.originAndDate(), 13, Muted)
+        }
     }
     Press(if (holding.listing.category == Category.CRYPTO) "Продать монеты" else "Продать бумагу", Modifier.fillMaxWidth(), IconId.UPLOAD) {
         model.go(Page.SALE_FORM, portfolio = portfolioId, security = holding.key)

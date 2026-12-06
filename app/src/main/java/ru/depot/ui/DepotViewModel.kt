@@ -24,9 +24,9 @@ enum class Tab(val title: String, val icon: IconId) {
 }
 
 enum class Page {
-    TABS, ADD, PORTFOLIO, PORTFOLIO_FORM, PROPERTY_FORM, ACCOUNT_FORM, LOT_FORM, LOT_BATCH, LOT_IMPORT, BROKER_IMPORT,
+    TABS, ADD, PORTFOLIO, PORTFOLIO_FORM, PROPERTY_FORM, ACCOUNT_FORM, ACCOUNT_DETAILS, ACCOUNT_OPERATION, LOT_FORM, LOT_BATCH, LOT_IMPORT, BROKER_IMPORT,
     SETTINGS, APP_UPDATE, CLOUD, GOOGLE_DRIVE, KEY, CURRENCY, PROPERTY_CATEGORIES, PROPERTY_CATEGORY_FORM, ASSET_GROUPS, ASSET_GROUP, ASSET_GROUP_FORM, ASSET_GROUP_ADD,
-    HOLDING, OPERATIONS, SALE_FORM, SPLITS, ANALYTICS, DEBT_DETAILS, QUOTE_ISSUES, PURCHASE_COSTS,
+    HOLDING, OPERATIONS, SALE_FORM, SPLITS, ANALYTICS, DEBT_DETAILS, QUOTE_ISSUES, PURCHASE_COSTS, MARKET_DATA,
 }
 
 data class Route(val page: Page = Page.TABS, val id: String? = null, val portfolio: String? = null,
@@ -197,7 +197,8 @@ class DepotViewModel(app: Application, private val savedState: SavedStateHandle)
 
     fun deleteStockSplit(id: String) = action("Сплит удалён", true) { repo.removeStockSplit(id) }
 
-    suspend fun portfolioHistory(portfolioId: String, fx: Fx, refresh: Boolean) = repo.portfolioHistory(portfolioId, fx, refresh)
+    suspend fun portfolioHistory(portfolioId: String, fx: Fx, period: PortfolioPeriod, refresh: Boolean) =
+        repo.portfolioHistory(portfolioId, fx, period, refresh)
 
     suspend fun linkMoex(listing: Listing): Listing? = repo.linkMoex(listing)
 
@@ -321,9 +322,27 @@ class DepotViewModel(app: Application, private val savedState: SavedStateHandle)
         switch(Tab.PROPERTY)
     }
 
-    fun account(item: FinancialAccount) = action("Счёт сохранён", true) {
-        repo.saveAccount(item)
-        switch(Tab.ACCOUNTS)
+    fun account(item: FinancialAccount, shownBalance: Money?, expectedStamp: Stamp?) = action("Счёт сохранён", true) {
+        val from = route
+        repo.saveAccount(item, shownBalance, expectedStamp)
+        if (route === from) {
+            if (from.id == null) {
+                switch(Tab.ACCOUNTS)
+                go(Page.ACCOUNT_DETAILS, item.id)
+            } else back()
+        }
+    }
+
+    fun saveAccountOperation(operation: AccountOperation, expectedStamp: Stamp?) = action("Операция сохранена", true) {
+        val from = route
+        repo.saveAccountOperation(operation, expectedStamp)
+        if (route === from) back()
+    }
+
+    fun deleteAccountOperation(accountId: String, operationId: String) = action("Операция удалена", true) {
+        val from = route
+        repo.removeAccountOperation(accountId, operationId)
+        if (route === from) back()
     }
 
     fun assetGroup(id: String?, name: String) = action("Группа сохранена", true) {

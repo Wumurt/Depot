@@ -77,7 +77,7 @@ internal class TiingoMarket(private val http: Http, private val token: String) {
                     val price = row.optString("tngoLast").toBigDecimalOrNull()?.asUsdPrice() ?: continue
                     val instant = runCatching { Instant.parse(row.optString("timestamp")) }.getOrNull() ?: continue
                     val day = instant.atZone(newYork).toLocalDate()
-                    for (listing in tickers.getValue(symbol)) put(listing, Quote(price, day))
+                    for (listing in tickers.getValue(symbol)) put(listing, Quote(price, day, source = QuoteSource.TIINGO, quotedAt = instant))
                 }
             }
         }
@@ -86,6 +86,25 @@ internal class TiingoMarket(private val http: Http, private val token: String) {
     fun historicalClose(listing: Listing, day: LocalDate): Quote? =
         history(listing, day.minusDays(purchaseHistoryDays), day)
             .mapNotNull { bar -> bar.close?.let { Quote(it, bar.day) } }.maxByOrNull(Quote::day)
+
+    fun dailyCloses(listing: Listing, first: LocalDate, last: LocalDate, asOf: Instant): List<Quote> {
+        val closed = minOf(last, asOf.atZone(newYork).toLocalDate().minusDays(1))
+        return history(listing, first, closed).mapNotNull { bar -> bar.close?.let { Quote(it, bar.day) } }
+    }
+
+    fun intradayCloses(listing: Listing, first: Instant, last: Instant): List<Quote> {
+        if (!configured || !listing.canUseTiingo || first >= last) return emptyList()
+        val start = first.atZone(newYork).toLocalDate()
+        val end = last.atZone(newYork).toLocalDate()
+        val reply = request("/iex/${listing.usTicker()}/prices?startDate=$start&endDate=$end&resampleFreq=5min")
+        return JSONArray(reply.data()).objects().mapNotNull { row ->
+            val timestamp = runCatching { Instant.parse(row.optString("date")) }.getOrNull() ?: return@mapNotNull null
+            val endOfBar = timestamp.plusSeconds(5 * 60)
+            if (endOfBar !in first..last) return@mapNotNull null
+            val close = row.optString("close").toBigDecimalOrNull()?.asUsdPrice() ?: return@mapNotNull null
+            Quote(close, timestamp.atZone(newYork).toLocalDate(), quotedAt = endOfBar)
+        }
+    }
 
     fun monthlyCloses(listing: Listing, first: YearMonth, last: YearMonth): Map<YearMonth, Money> =
         history(listing, first.atDay(1), last.atEndOfMonth()).sortedBy(Day::day)
