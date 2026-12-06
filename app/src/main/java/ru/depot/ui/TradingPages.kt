@@ -54,16 +54,20 @@ internal fun PortfolioPage(data: DepotData, model: DepotViewModel, id: String?) 
         holding.value?.let { data.market.rates.convert(it, holding.listing.currency, fx) }
     }.thenBy { it.listing.symbol })
     for (holding in sorted) {
-        val converted = holding.value?.let { data.market.rates.convert(it, holding.listing.currency, fx) }
-        val total = converted?.let { amount(it, fx) } ?: holding.value?.let { amount(it, holding.listing.currency) } ?: "—"
-        val value = if (holding.hasEstimates && holding.value != null) "≈ $total" else total
+        val value = holding.valueLabel(data.market.rates, fx)
         val caption = buildList {
             add(holding.quantity.unitsFor(holding.listing))
             holding.quote?.let { add(unitAmount(it.money.amount, it.money.currency)) }
         }.joinToString(" · ")
-        val gain = holding.gain?.let { signed(it, holding.listing.currency) }
-        AssetRow(holding.listing.symbol, "${holding.listing.name}\n$caption", value, gain, holding.listing.category.icon(),
-            detailColor = holding.gain?.let { changeColor(it) }) {
+        val change = holding.returnIn(data.market.rates, fx)
+        AssetRow(
+            holding.listing.symbol, "${holding.listing.name}\n$caption", value,
+            change?.let { it.amount?.let { gain -> signed(gain, fx) } ?: "—" },
+            holding.listing.category.icon(),
+            detailColor = change?.amount?.let { changeColor(it) },
+            extraDetail = change?.let { it.percent?.let(::signedPercent) ?: "—" },
+            extraDetailColor = change?.percent?.let { changeColor(it) } ?: Muted,
+        ) {
             model.go(Page.HOLDING, holding.lots.first().open.lot.id, id, security = holding.key)
         }
     }
@@ -74,6 +78,13 @@ internal fun PortfolioPage(data: DepotData, model: DepotViewModel, id: String?) 
     Press("Импорт брокерского отчёта", Modifier.fillMaxWidth(), IconId.DOCUMENT, secondary = true) {
         model.go(Page.BROKER_IMPORT, portfolio = id)
     }
+}
+
+private fun Holding.valueLabel(rates: Rates, displayCurrency: Fx): String {
+    val native = value ?: return "—"
+    val converted = rates.convert(native, listing.currency, displayCurrency)
+    val formatted = if (converted == null) amount(native, listing.currency) else amount(converted, displayCurrency)
+    return if (hasEstimates) "≈ $formatted" else formatted
 }
 
 @Composable
@@ -88,16 +99,22 @@ internal fun HoldingPage(data: DepotData, portfolioId: String?, lotId: String?, 
         return
     }
     val fx = holding.listing.currency
+    val displayCurrency = data.settings.currency
     Copy(holding.listing.symbol, 32, bold = true)
     Copy(holding.listing.name, 14, Muted)
     Panel(Modifier.fillMaxWidth()) {
         KeyValue("Количество", holding.quantity.unitsFor(holding.listing))
-        KeyValue("Стоимость позиции", holding.value?.let { (if (holding.hasEstimates) "≈ " else "") + amount(it, fx) } ?: "—")
+        KeyValue("Стоимость позиции", holding.valueLabel(data.market.rates, displayCurrency))
         KeyValue("Себестоимость остатка", holding.cost?.let { amount(it, fx) } ?: "—")
         KeyValue("Средняя себестоимость", holding.cost?.let {
             unitAmount(it.divide(holding.quantity, java.math.MathContext.DECIMAL64), fx)
         } ?: "—")
-        holding.gain?.let { KeyValue("Нереализованный результат", signed(it, fx), changeColor(it)) }
+        holding.returnIn(data.market.rates, displayCurrency)?.let { change ->
+            KeyValue("Нереализованный результат", change.amount?.let { signed(it, displayCurrency) } ?: "—",
+                change.amount?.let { changeColor(it) } ?: Muted)
+            KeyValue("Изменение, %", change.percent?.let(::signedPercent) ?: "—",
+                change.percent?.let { changeColor(it) } ?: Muted)
+        }
         val quote = holding.quote
         if (quote != null) {
             KeyValue("Котировка за единицу", unitAmount(quote.money.amount, fx))

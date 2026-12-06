@@ -57,10 +57,49 @@ class CapitalAnalysisTest {
         assertEquals("170".toBigDecimal(), holding.gain)
     }
 
+    @Test fun foreignHoldingShowsGainInTheSelectedCurrencyAndKeepsItsPercentage() {
+        val holding = foreignHolding("125")
+        val rates = Rates(day, mapOf(Fx.USD to "90".toBigDecimal()))
+        val result = holding.returnIn(rates, Fx.RUB)!!
+        assertEquals("15300".toBigDecimal(), result.amount)
+        assertEquals("20.48".toBigDecimal(), result.percent!!.setScale(2, java.math.RoundingMode.HALF_UP))
+        assertEquals(result.percent, holding.returnIn(rates, Fx.USD)!!.percent)
+    }
+
+    @Test fun convertedLossKeepsItsNegativeSignAndPercentage() {
+        val holding = foreignHolding("95")
+        val rates = Rates(day, mapOf(Fx.USD to "90".toBigDecimal()))
+        val result = holding.returnIn(rates, Fx.RUB)!!
+        assertEquals("-6300".toBigDecimal(), result.amount)
+        assertEquals("-8.43".toBigDecimal(), result.percent!!.setScale(2, java.math.RoundingMode.HALF_UP))
+    }
+
+    @Test fun aMissingExchangeRateLeavesThePercentageAvailable() {
+        val holding = foreignHolding("125")
+        val result = holding.returnIn(Rates(), Fx.RUB)!!
+        assertNull(result.amount)
+        assertEquals(holding.returnIn(Rates(), Fx.USD)!!.percent, result.percent)
+        assertNotNull(result.percent)
+    }
+
+    @Test fun positiveGainWithZeroBasisHasNoPercentage() {
+        val result = foreignHolding("125").copy(cost = BigDecimal.ZERO).returnIn(Rates(), Fx.USD)!!
+        assertEquals("1000".toBigDecimal(), result.amount)
+        assertNull(result.percent)
+    }
+
+    private fun foreignHolding(quote: String): Holding {
+        val listing = Listing("ABC", "ABC", "", Fx.USD, Feed.TIINGO, "XNAS")
+        val lots = book.lots.map { it.copy(listing = listing, unitCost = Money(it.unitCost!!.amount, Fx.USD)) }
+        val market = MarketCache(mapOf(listing.key to Quote(Money(quote.toBigDecimal(), Fx.USD), day)))
+        return portfolioHoldings(book.copy(lots = lots).tradeReport("p"), market).single()
+    }
+
     @Test fun aFallbackIsTraceableToTheAffectedLotsAndIsNotAMarketGain() {
         val data = portfolioHoldings(book.tradeReport("p"), MarketCache()).single()
         assertEquals("830".toBigDecimal(), data.value)
         assertNull(data.gain)
+        assertNull(data.returnIn(Rates(), Fx.RUB))
         assertEquals(setOf("a", "b"), quoteIssues(book.tradeReport(), MarketCache()).map { it.open.lot.id }.toSet())
     }
 

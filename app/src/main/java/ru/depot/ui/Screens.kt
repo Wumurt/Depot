@@ -662,6 +662,8 @@ internal fun AssetRow(
     icon: IconId,
     tint: Color = Moss,
     detailColor: Color? = null,
+    extraDetail: String? = null,
+    extraDetailColor: Color = Muted,
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(18.dp)
@@ -676,10 +678,11 @@ internal fun AssetRow(
             Copy(title, 15, bold = true)
             if (subtitle.isNotBlank()) Copy(subtitle, 12, Muted)
         }
-        if (price.isNotBlank() || detail != null) {
+        if (price.isNotBlank() || detail != null || extraDetail != null) {
             Column(horizontalAlignment = Alignment.End) {
                 if (price.isNotBlank()) Copy(price, 13, bold = true, mono = true)
                 if (detail != null) Copy(detail, 11, detailColor ?: if (detail.startsWith("-")) Rust else Muted)
+                if (extraDetail != null) Copy(extraDetail, 11, extraDetailColor)
             }
         }
         Mark(IconId.RIGHT, Muted, 15)

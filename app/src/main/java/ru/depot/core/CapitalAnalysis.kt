@@ -89,6 +89,14 @@ data class Holding(
     val gain: BigDecimal? get() = if (hasEstimates || cost == null || value == null) null else value - cost
 }
 
+internal data class HoldingReturn(val amount: BigDecimal?, val percent: BigDecimal?)
+
+internal fun Holding.returnIn(rates: Rates, currency: Fx): HoldingReturn? {
+    val gain = gain ?: return null
+    val percent = cost?.takeIf { it.signum() > 0 }?.let { gain.movePointRight(2).divide(it, precision) }
+    return HoldingReturn(rates.convert(gain, listing.currency, currency), percent)
+}
+
 fun portfolioHoldings(report: TradeReport, market: MarketCache): List<Holding> = report.openLots
     .groupBy(OpenLot::instrumentKey).map { (key, lots) ->
         val priced = lots.map { PricedLot(it, it.position(market)) }
